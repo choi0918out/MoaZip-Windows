@@ -1,0 +1,99 @@
+param([switch]$Test)
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+$compiler = "$net\csc.exe"
+$dist = "dist\2.1\MoaZip"
+New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
+$files = @{
+  '7z.dll' = '500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E'
+  '7z.exe' = 'DC0493429FE28136FCB177A0E77C9875CBB3B0BFF5F2F8EEBA4DF302E98CEF76'
+  '7z2606-src.tar.xz' = 'A4E374C8F864F51DF48C2CFD0E1413EC3B2EA030DEAE852D6A655402EBB61AC4'
+}
+foreach($name in $files.Keys) {
+    if ((Get-FileHash -LiteralPath "vendor\$name").Hash -ne $files[$name]) {throw "Check vendor\$name"}
+}
+$flags = @('/nologo','/platform:x64','/codepage:65001','/optimize+','/warnaserror+','/r:System.Security.dll')
+$wpf = @("/r:$net\WPF\PresentationCore.dll","/r:$net\WPF\PresentationFramework.dll","/r:$net\WPF\WindowsBase.dll","/r:System.Drawing.dll","/r:System.Windows.Forms.dll","/r:System.Xaml.dll")
+$core = @('src\SevenZip.cs','src\Archive.cs','src\OutputPlan.cs','src\Volumes.cs','src\RustZip.cs','src\ZipNames.cs','src\Performance.cs','src\Storage.cs','src\Transfer.cs')
+$app = $core + @('src\App.cs','src\Theme.cs','src\Preferences.cs','src\OperationDefaults.cs','src\Extraction.cs','/resource:src\Preferences.xaml,Preferences.xaml','src\Batch.cs','src\Associations.cs','src\Formats.cs','src\Explorer.cs','src\ExplorerDialog.cs','src\Dialogs.cs','src\Vault.cs','src\VaultDialogs.cs','/resource:src\Main.xaml,Main.xaml')
+function Assert-ProcessExit {
+    if ($LASTEXITCODE -ne 0) {throw "Process failed with exit code $LASTEXITCODE"}
+}
+$triple='x86_64-pc-windows-msvc'
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS='-C target-feature=+crt-static'
+$manifest = 'engine\Cargo.toml'
+& cargo build --release --locked --target $triple --manifest-path $manifest
+Assert-ProcessExit
+$target = if($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'engine\target' }
+Copy-Item -LiteralPath "$target\$triple\release\moazip-core.exe" -Destination build -Force
+Copy-Item -LiteralPath "$target\$triple\release\moazip-core.exe" -Destination $dist -Force
+& $compiler @flags @wpf /out:build\Icon.exe tests\Icon.cs src\Formats.cs
+Assert-ProcessExit
+& .\build\Icon.exe
+Assert-ProcessExit
+New-Item -ItemType Directory -Path "$dist\icons" -Force | Out-Null
+Copy-Item -Path 'build\icons\*.ico' -Destination "$dist\icons" -Force
+if ($Test) {
+    & cargo test --release --locked --target $triple --manifest-path $manifest
+    Assert-ProcessExit
+    Copy-Item -LiteralPath 'vendor\7z.dll' -Destination build -Force
+    & $compiler @flags /define:BENCHMARK /out:build\ZipBenchmark.exe @core tests\ZipBenchmark.cs
+    Assert-ProcessExit
+    & $compiler @flags /out:build\Streams.exe @core tests\Streams.cs
+    Assert-ProcessExit
+    & .\build\Streams.exe
+    Assert-ProcessExit
+    & $compiler @flags /out:build\Smoke.exe /r:System.IO.Compression.dll @core tests\Smoke.cs
+    Assert-ProcessExit
+    if(Get-Command makecab.exe -ErrorAction SilentlyContinue) {
+        & makecab.exe README.md build\manual.cab | Out-Null
+        Assert-ProcessExit
+    }
+    & .\build\Smoke.exe
+    Assert-ProcessExit
+    & $compiler @flags /out:build\EncodingTest.exe /r:System.IO.Compression.dll @core tests\EncodingTest.cs
+    Assert-ProcessExit
+    & .\build\EncodingTest.exe
+    Assert-ProcessExit
+    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\Render.exe /main:Render @app tests\Render.cs
+    Assert-ProcessExit
+    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\QuickTest.exe /main:QuickTest @app tests\QuickTest.cs
+    Assert-ProcessExit
+    & .\build\QuickTest.exe
+    Assert-ProcessExit
+    & $compiler @flags @wpf /out:build\ExplorerTest.exe /main:ExplorerTest @app tests\ExplorerTest.cs
+    Assert-ProcessExit
+    & .\build\Render.exe
+    Assert-ProcessExit
+    & $compiler @flags /out:build\VaultTest.exe @core src\Vault.cs tests\VaultTest.cs
+    Assert-ProcessExit
+    & $compiler @flags @wpf "/r:$net\WPF\UIAutomationProvider.dll" "/r:$net\WPF\UIAutomationTypes.dll" /out:build\Interaction.exe /main:Interaction @app tests\Interaction.cs
+    Assert-ProcessExit
+}
+& $compiler @flags @wpf /target:winexe /win32icon:src\Moa.ico "/out:$dist\MoaZip.exe" @app
+Assert-ProcessExit
+Copy-Item -LiteralPath 'vendor\7z.dll','README.md' -Destination $dist -Force
+Copy-Item -LiteralPath 'vendor\License.txt','vendor\copying.txt','vendor\7z2606-src.tar.xz' -Destination "$dist\licenses" -Force
+$meta = (& cargo metadata --format-version 1 --locked --filter-platform $triple --manifest-path $manifest | ConvertFrom-Json)
+Assert-ProcessExit
+$credits = New-Object System.Text.StringBuilder
+foreach($pkg in $meta.packages) {
+    if ($pkg.name -eq 'moazip-core') {continue}
+    [void]$credits.AppendLine("==== $($pkg.name) $($pkg.version) / $($pkg.license) ====")
+    [void]$credits.AppendLine($pkg.repository)
+    $files = Get-ChildItem -LiteralPath (Split-Path $pkg.manifest_path) -File | Where-Object {$_.Name -match '^(LICEN|COPYING|NOTICE|UNLICENSE|COPYRIGHT)'}
+    if (!$files) {throw "Missing license for $($pkg.name)"}
+    if($pkg.name -eq 'lz4-sys') {$files=@($files)+(Get-Item (Join-Path (Split-Path $pkg.manifest_path) 'liblz4\lib\LICENSE'))}
+    if($pkg.name -eq 'zstd-sys') {$files=@($files)+(Get-Item (Join-Path (Split-Path $pkg.manifest_path) 'zstd\LICENSE'))}
+    foreach($f in $files) {
+        [void]$credits.AppendLine($f.Name)
+        [void]$credits.AppendLine([IO.File]::ReadAllText($f.FullName))
+    }
+}
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot "$dist\licenses\Rust-dependencies.txt"),$credits.ToString())
+$sysroot=(& rustc --print sysroot)
+Copy-Item -LiteralPath "$sysroot\share\doc\rust\COPYRIGHT-library.html" -Destination "$dist\licenses" -Force
+Compress-Archive -LiteralPath $dist -DestinationPath "dist\MoaZip-2.1-win-x64.zip" -Force
+Get-FileHash -LiteralPath "dist\MoaZip-2.1-win-x64.zip" | Format-List
+

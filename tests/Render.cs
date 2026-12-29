@@ -1,0 +1,349 @@
+using System;
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using Moa;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+class Render {
+    static void Save(App app,string name,bool minimum=false) {
+        var w=app.Window;
+        var grid=(Grid)w.Content; grid.Background=w.Background;
+        var size=minimum?new Size(800,518):new Size(920,606);
+        grid.Measure(size);grid.Arrange(new Rect(size));grid.UpdateLayout(); Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));grid.UpdateLayout();
+        var img=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
+        img.Render(grid);
+        var png=new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(img));
+        using(var file=File.Create("build/"+name+".png")) png.Save(file);
+    }
+    static void Wait(Func<bool> ready) {
+        DateTime until=DateTime.UtcNow.AddSeconds(10);
+        while(DateTime.UtcNow<until && !ready())Dispatcher.CurrentDispatcher.Invoke(
+            DispatcherPriority.Background,new Action(()=>System.Threading.Thread.Sleep(5)));
+        if(!ready())throw new Exception("Timed out waiting for ZIP UI");
+    }
+    static void CheckEncodings(App app) {
+        var root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","preview-"+Guid.NewGuid().ToString("N"))).FullName;
+        try {
+            string path=Path.Combine(root,"여행 자료.zip");
+            using(var file=new ZipArchive(File.Create(path),ZipArchiveMode.Create,false,Encoding.GetEncoding(932))) {
+                foreach(string name in new[]{"旅行のしおり.txt","写真/東京の夜景.jpg","写真/桜並木.jpg","地図/京都の散歩道.pdf","ホテルの予約.txt"}) {
+                    using(var stream=file.CreateEntry(name).Open())stream.WriteByte(1);
+                }
+            }
+            var table=(DataGrid)app.Window.FindName("List");
+            var label=(TextBlock)app.Window.FindName("EncodingText");
+            app.Switch(0);app.Open(path);Wait(()=>((Grid)app.Window.FindName("Work")).Visibility==Visibility.Visible);
+            Console.WriteLine("Preview rows="+table.Items.Count+" label="+label.Text);
+            if(table.Items.Count!=5)throw new Exception("Preview row count");
+            if(!label.Text.Contains("일본어") || !label.Text.Contains("자동"))throw new Exception("Automatic detection");
+            table.SelectedIndex=0;
+            Save(app,"encoding");
+            var menu=app.EncodingMenu();
+            var western=menu.Items.OfType<MenuItem>().Single(it=>(int)it.Tag==1252);
+            if(!western.IsEnabled)throw new Exception("Preview menu");
+            western.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Wait(()=>label.Text.Contains("서유럽"));
+            if(((Entry)table.Items[0]).Name=="旅行のしおり.txt")throw new Exception("No refresh");
+            var set=app.ChangeEncoding(932);
+            Wait(()=>set.IsCompleted);
+            if(!set.Result || ((Entry)table.Items[0]).Name!="旅行のしおり.txt" || table.SelectedIndex!=0)
+                throw new Exception("Encoding selection");
+            var reset=app.ChangeEncoding(0);Wait(()=>reset.IsCompleted);
+            if(!reset.Result || !label.Text.Contains("자동"))throw new Exception("Reset auto");
+            Console.WriteLine("WPF automatic, manual, selection, reset PASS");
+        }finally{Directory.Delete(root,true);}
+    }
+    static void CheckTheme() {
+        string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","theme-"+Guid.NewGuid().ToString("N"))).FullName;
+        string path=Path.Combine(root,"appearance.txt");
+        try {
+            foreach(string bad in new[]{"9,#000000,1","2,#0G0000,1","1,ff88f,1","2,123456,-1","1,ffffff,0,2",""}) {
+                File.WriteAllText(path,bad);
+                if(Theme.Load(path).Mode!=ColorMode.System)throw new Exception("Bad theme accepted");
+            }
+            var theme=new Theme{Mode=ColorMode.Dark,Hex="#8F44BB",Density=0};
+            theme.Save(path);
+            var app=new App(null,Path.Combine(root,"performance.txt"));
+            var w=app.Window;
+            var grid=(DataGrid)w.FindName("List");
+            if(app.appearance.Hex!=theme.Hex || grid.RowHeight!=30 || !(bool)w.Resources["DarkMode"])throw new Exception("Reload");
+            Save(app,"home20-dark");
+            app.Switch(2);app.Receive(new[]{"src","vendor/License.txt"});Save(app,"compose20-dark",true);
+            ((Border)w.FindName("Shade")).Visibility=Visibility.Visible;
+            ((TextBlock)w.FindName("Pending")).Text="압축하는 중";
+            app.ShowFrame(new Moa.Frame{Percent=72,Name="가족 여행\\바닷가.jpg",Format="ZIP",Speed="52.4 MB/s",Remaining="8초",Count="76 / 110개 항목",Volume="310 MB / 429 MB"});
+            Save(app,"progress20-dark");
+            ((Border)w.FindName("Shade")).Visibility=Visibility.Collapsed;
+            foreach(var mode in new[]{ColorMode.Light,ColorMode.Dark})
+            foreach(var hex in Theme.Swatches.Concat(new[]{"#000000","#FFFFFF","#FFEE00","#777777","#002200","#00FF00"})) {
+                theme.Mode=mode;theme.Hex=hex;theme.Density=2;theme.Apply(w);
+                Func<string,Color> c=k=>((SolidColorBrush)w.Resources[k]).Color;
+                if(Theme.Contrast(c("OnAccent"),c("Accent"))<4.5 || Theme.Contrast(c("AccentText"),c("Selected"))<4.5 ||
+                   Theme.Contrast(c("AccentText"),c("Page"))<4.5 || Theme.Contrast(c("Muted"),c("Selected"))<4.5 || Theme.Contrast(c("Text"),c("Surface"))<4.5 || grid.RowHeight!=46)
+                    throw new Exception("Theme contrast "+hex);
+            }
+            Console.WriteLine("Theme reload, validation, contrast, density PASS");
+        } finally {Directory.Delete(root,true);}
+    }
+    static void CheckBatch(App app) {
+        string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","batch-"+Guid.NewGuid().ToString("N"))).FullName;
+        try {
+            var w=app.Window;
+            string output=Directory.CreateDirectory(Path.Combine(root,"압축 해제")).FullName;
+            string doc=Path.Combine(root,"회의록.txt");
+            File.WriteAllText(doc,"data");
+            string[] files=new[]{"여행 사진.zip","보관 문서.7z","회의 자료.zip","설계 도면.tar.zst","프로젝트.tar.lz4"}.Select(f=>Path.Combine(root,f)).ToArray();
+            foreach(string path in files) {
+                if(path==files[2])File.WriteAllText(path,"invalid");
+                else Archive.Create(new[]{doc},path,1,new Job());
+            }
+            app.Switch(0);app.Receive(files);
+            app.Receive(new[]{files[0]});
+            if(app.queue.Count!=5 || app.queue.Any(r=>r.Icon==null))throw new Exception("Batch input");
+            var choice=(ComboBox)w.FindName("BatchMode");
+            app.SetBatchPath(output);
+            Save(app,"batch19");Save(app,"batch19-small",true);
+            var job=app.RunBatch();Wait(()=>job.IsCompleted);job.GetAwaiter().GetResult();
+            if(app.queue.Count(r=>r.State==BatchState.Done)!=4 || app.queue[2].State!=BatchState.Failed ||
+                Directory.GetDirectories(output).Length!=4)throw new Exception("Continue after error");
+            Save(app,"result19");
+            File.Copy(files[0],files[2],true);
+            job=app.RunBatch();Wait(()=>job.IsCompleted);job.GetAwaiter().GetResult();
+            if(Directory.GetDirectories(output).Length!=5 || app.queue.Any(x=>x.State!=BatchState.Done))throw new Exception("Retry");
+            Save(app,"done19");
+            choice.SelectedIndex=1;
+            job=app.RunBatch();Wait(()=>job.IsCompleted);job.GetAwaiter().GetResult();
+            if(Directory.GetFiles(output).Length!=5)throw new Exception("Smart batch");
+            choice.SelectedIndex=2;
+            job=app.RunBatch();Wait(()=>job.IsCompleted);job.GetAwaiter().GetResult();
+            if(Directory.GetFiles(output).Length!=10 || Directory.GetFiles(output).Any(f=>File.ReadAllText(f)!="data"))throw new Exception("Combined");
+            choice.SelectedIndex=3;
+            job=app.RunBatch();Wait(()=>job.IsCompleted);job.GetAwaiter().GetResult();
+            if(Directory.GetFiles(output).Length!=10 || app.queue.Any(x=>x.State!=BatchState.Done))throw new Exception("Test only");
+            choice.SelectedIndex=0;
+            job=app.RunBatch();
+            ((Button)w.FindName("Cancel")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Wait(()=>job.IsCompleted);job.GetAwaiter().GetResult();
+            if(app.queue.Skip(1).Any(x=>x.State!=BatchState.Waiting))throw new Exception("Stop queue");
+            app.Switch(2);app.Receive(files);
+            if(app.queue.Count!=0 || ((DataGrid)w.FindName("List")).Items.Count!=5)throw new Exception("Compose archives");
+            app.Switch(0);
+            Console.WriteLine("Batch modes, damaged archive, retry, cancellation, icons and compose PASS");
+        }finally {Directory.Delete(root,true);}
+    }
+    static void CheckStreams(App app) {
+        var format=(ComboBox)app.Window.FindName("Format");
+        var level=(ComboBox)app.Window.FindName("Level");
+        var pass=(PasswordBox)app.Window.FindName("Pass");
+        var bundle=(CheckBox)app.Window.FindName("Bundle");
+        string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","ui16-"+Guid.NewGuid().ToString("N"))).FullName;
+        try {
+            string doc=Path.Combine(root,"회의 자료.txt");
+            File.WriteAllText(doc,"test");
+            app.Switch(2);app.Receive(new[]{doc});
+            pass.Password="temp";format.SelectedIndex=4;
+            if(pass.Password!="" || pass.IsEnabled || level.SelectedIndex!=1 || app.Suffix()!="lz4")
+                throw new Exception("LZ4 default");
+            bundle.IsChecked=true;
+            if(app.Suffix()!="tar.lz4")throw new Exception("TAR option");
+            bundle.IsChecked=false;
+            app.Receive(new[]{"README.md"});format.SelectedIndex=3;
+            if(app.Suffix()!="tar.zst" || level.SelectedIndex!=2 || ((ComboBoxItem)level.Items[0]).IsEnabled)
+                throw new Exception("Zstandard bundle");
+            Save(app,"create16");
+            string path=Path.Combine(root,"자료 모음.tar.zst");
+            Archive.Create(new[]{doc,"README.md"},path,5,new Job());
+            app.Switch(0);app.Open(path);
+            Wait(()=>((TextBlock)app.Window.FindName("Info")).Text.Contains("Rust Zstandard"));
+            if(((DataGrid)app.Window.FindName("List")).Items.Count!=2)throw new Exception("Zstandard list");
+            Save(app,"read16");
+            ((Button)app.Window.FindName("FirstScreen")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(((Border)app.Window.FindName("Start")).Visibility!=Visibility.Visible || !File.Exists(path))
+                throw new Exception("Archive home navigation");
+            app.Switch(2);format.SelectedIndex=0;
+            if(!pass.IsEnabled || !((ComboBoxItem)level.Items[0]).IsEnabled)throw new Exception("Return to ZIP");
+            app.Switch(0);
+            Console.WriteLine("Zstandard and LZ4 UI defaults, options, list and ZIP restore PASS");
+        } finally {Directory.Delete(root,true);}
+    }
+    static void ToggleDetails(App app) {
+        var toggle=(ToggleButton)app.Window.FindName("DetailsToggle");
+        toggle.IsChecked=toggle.IsChecked!=true;
+        toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+    }
+    static void CheckHome(App app) {
+        var w=app.Window;
+        var button=(Button)w.FindName("FirstScreen");
+        var actions=(StackPanel)w.FindName("Actions");
+        var start=(Border)w.FindName("Start");
+        var table=(DataGrid)w.FindName("List");
+        var label=(TextBlock)w.FindName("PerfLabel");
+        string before=label.Text;
+        app.Switch(2);
+        Save(app,"new17");
+        label.Text="성능 · 사용자 지정";
+        Save(app,"narrow17",true);
+        if(actions.ActualWidth+1<actions.DesiredSize.Width ||
+           button.TranslatePoint(new Point(0,0),actions).X<0 ||
+           actions.Children.Cast<FrameworkElement>().Sum(e=>e.DesiredSize.Width)>actions.ActualWidth+1)
+            throw new Exception("Header clipped");
+        label.Text=before;
+        app.Receive(new[]{"README.md"});
+        ((PasswordBox)w.FindName("Pass")).Password="not-saved";
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(start.Visibility!=Visibility.Visible || actions.Visibility!=Visibility.Collapsed ||
+           table.Items.Count!=0 || ((PasswordBox)w.FindName("Pass")).Password.Length!=0)
+            throw new Exception("Compose home navigation");
+        app.Switch(2);
+        ((Button)w.FindName("Home")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(start.Visibility!=Visibility.Visible)throw new Exception("Logo navigation");
+        Console.WriteLine("Compose home button, logo, cleanup and narrow header PASS");
+    }
+    static void CheckDetails() {
+        string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","details-"+Guid.NewGuid().ToString("N"))).FullName;
+        string prefs=Path.Combine(root,"performance.txt");
+        try {
+            var app=new App(null,prefs);
+            app.Switch(2);
+            app.Receive(new[]{Directory.CreateDirectory(Path.Combine(root,"여행 사진")).FullName});
+            var w=app.Window;
+            ((Border)w.FindName("Shade")).Visibility=Visibility.Visible;
+            ((Grid)w.FindName("Shell")).IsEnabled=false;
+            ((TextBlock)w.FindName("Pending")).Text="압축하는 중";
+            var toggle=(ToggleButton)w.FindName("DetailsToggle");
+            var panel=(Grid)w.FindName("ProgressDetails");
+            var card=(Border)w.FindName("ProgressCard");
+            var button=(Button)w.FindName("Cancel");
+            var file=(TextBlock)w.FindName("Detail");
+            var path=@"여행 사진\원본 보관함\정리한 사진\가족 여행\국내 여행\겨울 여행\강원도\대관령\둘째 날\겨울 풍경.jpg";
+            var frame=new Moa.Frame{Percent=85,Volume="712.82 MB / 834.71 MB",Count="4,636 / 4,640개 항목",
+                Info="Rust ZIP",Mode="자동   ·   최대 6스레드",Storage="D: (SSD)",Format="ZIP   ·   표준",
+                Elapsed="00:00:43",RatioLabel="현재 압축률",Ratio="약 74.2%",Name=path,Speed="16.78 MB/s",Remaining="8초"};
+            app.ShowFrame(frame);
+            Save(app,"progress17");
+            if(toggle.IsChecked==true || panel.Visibility!=Visibility.Collapsed || !file.Text.StartsWith("…") ||
+               !file.Text.EndsWith("겨울 풍경.jpg") || (string)file.ToolTip!=path)throw new Exception("Collapsed state or path");
+            ToggleDetails(app);
+            Save(app,"details17");
+            if(panel.Visibility!=Visibility.Visible || card.ActualWidth!=552 || !Performance.ReadDetails(Path.ChangeExtension(prefs,"details")))
+                throw new Exception("Expanded state");
+            var next=new App(null,prefs);
+            if(((ToggleButton)next.Window.FindName("DetailsToggle")).IsChecked!=true)throw new Exception("Reopen");
+            frame.Name="기록\\"+new String('가',145)+".zip";
+            frame.Mode="사용자 지정   ·   최대 64스레드";
+            frame.Storage="C: (NVMe SSD), D: (SSD), E: (HDD)  →  네트워크";
+            app.ShowFrame(frame);
+            Save(app,"small17",true);
+            if(!file.Text.EndsWith(".zip") || card.ActualHeight>515 || button.ActualHeight<37 ||
+                ((TextBlock)w.FindName("TaskMode")).ActualHeight>25)throw new Exception("Minimum size");
+            ToggleDetails(next);
+            if(Performance.ReadDetails(Path.ChangeExtension(prefs,"details")))throw new Exception("Close preference");
+            w.Close();next.Window.Close();
+            Console.WriteLine("Progress details, local state, long names and minimum window PASS");
+        } finally {Directory.Delete(root,true);}
+    }
+    static void CheckMeter(App app) {
+        var ready=new System.Threading.ManualResetEventSlim();
+        var test=app.Run("압축 푸는 중",job=>{
+            job.Meter.Describe("ZIP",false,768000000,210000000);
+            job.Meter.Begin(new Storage{Summary="D: (SSD)"},6,96,"Rust ZIP",Speed.Auto);
+            long mb=1024L*1024;
+            for(int i=1;i<=6;i++){
+                System.Threading.Thread.Sleep(140);
+                job.Meter.Record(i*80*mb,768*mb,"여행 사진\\바닷가에서.jpg",i*10);
+            }
+            ready.Wait(4500);
+        },null,_=>{});
+        var w=app.Window;
+        try {
+            Wait(()=>((TextBlock)w.FindName("Percent")).Text=="62%");
+            var speed=((TextBlock)w.FindName("Rate")).Text;
+            if(!speed.Contains("/s") || !((TextBlock)w.FindName("Eta")).Text.Contains("초"))
+                throw new Exception("Meter unavailable");
+            Save(app,"transfer17");
+        }finally{ready.Set();}
+        Wait(()=>test.IsCompleted);
+        if(!test.Result || ((Border)w.FindName("Shade")).Visibility==Visibility.Visible)throw new Exception("Meter cleanup");
+        ready.Dispose();
+        Console.WriteLine("WPF transfer meter and cleanup PASS");
+    }
+    // Optional end-to-end capture with a real workload and the default policy.
+    static void CaptureLiveMeter() {
+        string root=Path.Combine(Environment.CurrentDirectory,"build","live-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string prefs=Path.Combine(root,"prefs.txt");
+        // Reserve enough time to observe multiple live UI samples on fast hosts.
+        new Performance{Mode=Speed.Custom,Threads=2,MemoryMB=128}.Save(prefs);
+        var app=new App(null,prefs);
+        string source=Directory.CreateDirectory(Path.Combine(root,"측정 자료")).FullName;
+        string target=Path.Combine(root,"측정 자료.zip");
+        try {
+            var data=new byte[2*1024*1024];
+            var random=new Random(2026);
+            random.NextBytes(data);
+            Array.Clear(data,1024*1024,1024*1024);
+            for(int i=1;i<=96;i++){
+                data[0]=(byte)i;
+                File.WriteAllBytes(Path.Combine(source,"기록 "+i.ToString("000")+".bin"),data);
+            }
+            app.Switch(2);app.Receive(new[]{source});Save(app,"live-start");
+            var task=app.Run("압축하는 중",j=>Archive.Create(new[]{source},target,5,j),null,_=>{});
+            bool captured=false;
+            var limit=DateTime.UtcNow.AddSeconds(90);
+            while(!task.IsCompleted && DateTime.UtcNow<limit){
+                Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(()=>System.Threading.Thread.Sleep(10)));
+                string speed=((TextBlock)app.Window.FindName("Rate")).Text;
+                var percent=((ProgressBar)app.Window.FindName("Progress")).Value;
+                if(!captured && !task.IsCompleted && percent>=25 && percent<95 && speed.Contains("/s")){
+                    ToggleDetails(app);
+                    Save(app,"live17");captured=true;
+                    string ratio=((TextBlock)app.Window.FindName("Ratio")).Text;
+                    if(!ratio.Contains("%"))throw new Exception("Missing live ratio");
+                    Console.WriteLine("Live ratio "+ratio);
+                    Console.WriteLine("Live ZIP {0}% {1} {2}",percent,speed,((TextBlock)app.Window.FindName("Eta")).Text);
+                }
+            }
+            if(!task.IsCompleted || !task.Result || !captured)throw new Exception("Live capture");
+            var job=new Job{Meter=new Transfer()};
+            var a=Archive.Open(target,job);
+            a.Extract(null,null,job);
+            if(a.Items.Count!=97 || job.Meter.Read().Percent!=100)throw new Exception("Live integrity");
+            Console.WriteLine("Live compression and integrity PASS");
+        }finally{Directory.Delete(root,true);}
+    }
+    [STAThread] static int Main(string[] args) {
+        try {
+            new Application(); System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            if(args.Contains("--live")){CaptureLiveMeter();return 0;}
+            var app=new App();
+            Save(app,"home");CheckTheme();CheckHome(app);CheckBatch(app);CheckDetails();CheckStreams(app);
+            app.Switch(2);app.Receive(new[]{"src","vendor/License.txt"});Save(app,"create");
+            string example=Path.Combine("build",Guid.NewGuid().ToString("N")+".zip");
+            Archive.Create(new[]{"vendor/License.txt","README.md"},example,1,new Job());
+            app.Switch(0);app.Open(example);
+            var until=DateTime.UtcNow.AddSeconds(6);
+            while(DateTime.UtcNow<until && ((Grid)app.Window.FindName("Work")).Visibility!=Visibility.Visible)
+                Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(()=>System.Threading.Thread.Sleep(5)));
+            ((DataGrid)app.Window.FindName("List")).SelectedIndex=1;
+            Console.WriteLine("Selection: "+((DataGrid)app.Window.FindName("List")).SelectedItems.Count+" Button: "+((Button)app.Window.FindName("Selected")).IsEnabled);
+            Save(app,"read");Save(app,"read18-small",true);
+            var smart=(Button)app.Window.FindName("Smart");
+            var test=(Button)app.Window.FindName("Test");
+            if(!smart.IsEnabled || test.ActualWidth<116 || smart.ActualWidth<100)throw new Exception("Smart button clipped");
+            if(!((TextBlock)app.Window.FindName("Info")).Text.Contains("Rust ZIP"))return 4;
+            File.Delete(example);
+            if(((DataGrid)app.Window.FindName("List")).Items.Count!=2) return 2;
+            ((TextBox)app.Window.FindName("Query")).Text=".txt";
+            if(((DataGrid)app.Window.FindName("List")).Items.Count!=1)return 3;
+            CheckMeter(app);CheckEncodings(app);return 0;
+        } catch(Exception e){Console.WriteLine(e);return 1;}
+    }
+}
+

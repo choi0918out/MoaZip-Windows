@@ -1,0 +1,11 @@
+/build/
+/dist/
+/engine/target/
+/.vs/
+*.user
+*.suo
+*.log
+.env
+.env.*
+Thumbs.db
+Desktop.ini
