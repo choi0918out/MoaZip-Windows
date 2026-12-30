@@ -137,6 +137,9 @@ namespace Moa {
             if(UseHandler(options,a.Id) && Handlers.TryGetValue(a.Id,out handler))
                 key.SetValue("ExplorerCommandHandler",handler);
             if(a.Multiple) {
+                // With CMF_ASYNCVERBSTATE Explorer otherwise inserts disabled placeholders
+                // before GetState can hide commands that don't match the selection.
+                key.SetValue("CommandStateSync","");
                 key.SetValue("MultiSelectModel","Player");
                 return;
             }

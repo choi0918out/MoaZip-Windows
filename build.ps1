@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
-$dist = "dist\2.9\MoaZip"
+$dist = "dist\2.9.1\MoaZip"
 New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
 $files = @{
   '7z.dll' = '500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E'
@@ -108,6 +108,6 @@ foreach($pkg in $meta.packages) {
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot "$dist\licenses\Rust-dependencies.txt"),$credits.ToString())
 $sysroot=(& rustc --print sysroot)
 Copy-Item -LiteralPath "$sysroot\share\doc\rust\COPYRIGHT-library.html" -Destination "$dist\licenses" -Force
-Compress-Archive -LiteralPath $dist -DestinationPath "dist\MoaZip-2.9-win-x64.zip" -Force
-Get-FileHash -LiteralPath "dist\MoaZip-2.9-win-x64.zip" | Format-List
+Compress-Archive -LiteralPath $dist -DestinationPath "dist\MoaZip-2.9.1-win-x64.zip" -Force
+Get-FileHash -LiteralPath "dist\MoaZip-2.9.1-win-x64.zip" | Format-List
 

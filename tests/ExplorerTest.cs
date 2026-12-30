@@ -123,6 +123,8 @@ class ExplorerTest {
                     string title;uint state;
                     handler.GetTitle(items,out title);
                     Check(title==action.Title,"Multi title");
+                    handler.GetState(IntPtr.Zero,0,out state);
+                    Check(state==2,"Hide multi commands without a selection");
                     handler.GetState(items,0,out state);
                     bool visible=ids.Length>1 && action.ArchiveOnly==files.All(Archive.Known);
                     Check(state==(visible?0:2),"Multi selection visibility "+action.Id+" "+files[0]);
@@ -215,6 +217,7 @@ class ExplorerTest {
                 menu.Apply(opts);
                 using(var zipKey=key.OpenSubKey(@"Software\Classes\*\shell\MoaZip.02.zip")) {
                     Check((string)zipKey.GetValue("MultiSelectModel")=="Single","Single selection");
+                    Check(zipKey.GetValue("CommandStateSync")==null,"Single selection registration unchanged");
                     using(var cmd=zipKey.OpenSubKey("command"))
                         Check((string)cmd.GetValue("")=="\""+exe+"\" --explorer zip \"%1\"","Quoting");
                 }
@@ -252,18 +255,20 @@ class ExplorerTest {
                 foreach(string id in ExplorerMenu.Handlers.Values)
                     Check(key.OpenSubKey(@"Software\Classes\CLSID\"+id)==null,"Remove handler");
                 Check(!menu.Read().ShowNames,"Static mode");
-                CheckMultiple(one);CheckMultiple(one,txt);CheckMultiple(zip,split);CheckMultiple(zip,txt);
+                CheckMultiple(one);CheckMultiple(zip);CheckMultiple(Path.GetDirectoryName(exe));CheckMultiple(one,txt);CheckMultiple(zip,split);CheckMultiple(zip,txt);
                 opts.Selected.Clear();
                 foreach(var action in ExplorerAction.All.Where(a=>a.Multiple))opts.Selected.Add(action.Id);
                 opts.Layout=MenuLayout.Primary;
                 menu.Apply(opts);
                 foreach(string part in new[]{@"AllFilesystemObjects\shell\MoaZip.14.eachzip",@"AllFilesystemObjects\shell\MoaZip.15.each7z",@"AllFilesystemObjects\shell\MoaZip.16.eachfolder"}) {
                     using(var verb=key.OpenSubKey(@"Software\Classes\"+part)) {
+                        Check((string)verb.GetValue("CommandStateSync")=="" && verb.GetValueKind("CommandStateSync")==RegistryValueKind.String,
+                            "Check visibility before populating the menu: "+part);
                         Check((string)verb.GetValue("MultiSelectModel")=="Player" && verb.OpenSubKey("command")==null &&
                             (string)verb.GetValue("ExplorerCommandHandler")==ExplorerMenu.Handlers[part.Split('.').Last()],"Multi verb");
                     }
                 }
-                Console.WriteLine("Multi-item names, selection, registration and static opt-out PASS");
+                Console.WriteLine("Multi-item visibility before display, selection, registration and static opt-out PASS");
                 opts.ShowNames=true;menu.Apply(opts);
                 Console.WriteLine("ZIP and 7Z titles, dotted folder, extensionless file, Unicode, escaping, layout, opt-out PASS");
                 using(var test=key.CreateSubKey(@"Software\Classes\*\shell\MoaZip.other"))test.SetValue("untouched","true");
