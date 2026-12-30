@@ -40,6 +40,7 @@ class Render {
             var table=(DataGrid)app.Window.FindName("List");
             var label=(TextBlock)app.Window.FindName("EncodingText");
             app.Switch(0);app.Open(path);Wait(()=>((Grid)app.Window.FindName("Work")).Visibility==Visibility.Visible);
+            ((Button)app.Window.FindName("ViewMode")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Console.WriteLine("Preview rows="+table.Items.Count+" label="+label.Text);
             if(table.Items.Count!=5)throw new Exception("Preview row count");
             if(!label.Text.Contains("일본어") || !label.Text.Contains("자동"))throw new Exception("Automatic detection");
@@ -57,8 +58,81 @@ class Render {
                 throw new Exception("Encoding selection");
             var reset=app.ChangeEncoding(0);Wait(()=>reset.IsCompleted);
             if(!reset.Result || !label.Text.Contains("자동"))throw new Exception("Reset auto");
+            var nested=(Entry)table.Items[1];
+            if(!app.OpenRow(nested) || table.SelectedItem!=nested)throw new Exception("Reveal before decoding");
+            var manual=app.ChangeEncoding(932);Wait(()=>manual.IsCompleted);
+            if(!manual.Result || table.SelectedItem==null || ((Entry)table.SelectedItem).Id!=nested.Id)
+                throw new Exception("Folder selection lost on decoding");
             Console.WriteLine("WPF automatic, manual, selection, reset PASS");
         }finally{Directory.Delete(root,true);}
+    }
+    static void CheckNavigation(App app) {
+        string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","nav-"+Guid.NewGuid().ToString("N"))).FullName;
+        try {
+            string file=Path.Combine(root,"프로젝트 자료.zip");
+            using(var zip=new ZipArchive(File.Create(file),ZipArchiveMode.Create,false,Encoding.UTF8)) {
+                foreach(string path in new[]{"기획/디자인/표지.png","기획/디자인/원본/로고.svg","기획/회의록.txt",
+                    "문서/회의록.txt","문서/예산.xlsx","문서/","빈 폴더/","읽어주세요.txt",
+                    "기획/디자인/원본/첫 번째 작업 폴더 이름이 길어질 때/최종 시안/인쇄용/최종.pdf"}) {
+                    var entry=zip.CreateEntry(path);
+                    if(!path.EndsWith("/"))using(var s=entry.Open())s.WriteByte(7);
+                }
+            }
+            var w=app.Window;
+            var table=(DataGrid)w.FindName("List");
+            var box=(TextBox)w.FindName("Query");
+            var crumbs=(StackPanel)w.FindName("Crumbs");
+            Func<string,Entry> find=name=>table.Items.Cast<Entry>().Single(e=>e.Name==name);
+            Action<string> click=name=>((Button)w.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            app.Switch(0);app.Open(file);
+            Wait(()=>((Grid)w.FindName("Work")).Visibility==Visibility.Visible);
+            if(table.Items.Count!=4 || ((Button)w.FindName("UpFolder")).IsEnabled || table.Columns[4].Visibility!=Visibility.Collapsed)
+                throw new Exception("Unexpected root");
+            var a=Archive.Open(file,new Job());
+            var virtualDir=find("기획");
+            if(!virtualDir.ImplicitFolder || find("문서").ImplicitFolder || !a.Expand(new[]{find("문서")}).SequenceEqual(new uint[]{3,4,5}))
+                throw new Exception("Directory metadata");
+            var ids=a.Expand(new[]{virtualDir,a.Items[0]});
+            if(!ids.SequenceEqual(new uint[]{0,1,2,8}))throw new Exception("Implicit expansion");
+            var output=a.Extract(Path.Combine(root,"선택"),ids,new Job());
+            if(Directory.GetFiles(output,"*",SearchOption.AllDirectories).Length!=4 ||
+                !File.Exists(Path.Combine(output,@"기획\디자인\원본\로고.svg")) || Directory.Exists(Path.Combine(output,"문서")))
+                throw new Exception("Selected folder extraction");
+            Save(app,"root22");
+            app.OpenRow(find("빈 폴더"));
+            if(table.Items.Count!=0 || ((TextBlock)w.FindName("Empty")).Text!="빈 폴더입니다.")throw new Exception("Empty folder");
+            click("UpFolder");
+            if(table.SelectedItem==null || ((Entry)table.SelectedItem).Name!="빈 폴더")throw new Exception("Reselect previous folder");
+            app.OpenRow(find("기획"));app.OpenRow(find("디자인"));
+            if(table.Items.Count!=2 || (string)crumbs.ToolTip!=@"기획\디자인")throw new Exception("Enter folder");
+            Save(app,"folders22");
+            new Theme{Mode=ColorMode.Dark,Hex="#5097ED"}.Apply(w);
+            Save(app,"folders22-dark");
+            app.appearance.Apply(w);
+            box.Text="회의록";
+            if(table.Items.Count!=2 || table.Columns[4].Visibility!=Visibility.Visible)throw new Exception("Global search");
+            Save(app,"search22",true);
+            click("ClearQuery");
+            if(table.Items.Count!=2 || find("표지.png")==null)throw new Exception("Restore after search");
+            box.Text="최종.pdf";
+            var target=find("최종.pdf");
+            if(!app.OpenRow(target) || box.Text!="" || table.SelectedItem!=target || table.Items.Count!=1)
+                throw new Exception("Reveal file");
+            Save(app,"deep22",true);
+            if(crumbs.Children.OfType<Button>().Count()!=3)throw new Exception("Deep path");
+            crumbs.Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if((string)crumbs.ToolTip!=@"기획\디자인\원본")throw new Exception("Jump to ancestor");
+            click("ViewMode");
+            if(table.Items.Count!=9 || table.Columns[4].Visibility!=Visibility.Visible)throw new Exception("Flat view");
+            click("ViewMode");
+            if(table.Items.Count!=2 || (string)crumbs.ToolTip!=@"기획\디자인\원본")throw new Exception("Return from flat view");
+            click("ArchiveRoot");
+            if(table.Items.Count!=4)throw new Exception("Jump to root");
+            app.Switch(2);
+            if(((DockPanel)w.FindName("Navigation")).Visibility!=Visibility.Collapsed || table.Columns[4].Visibility!=Visibility.Visible)
+                throw new Exception("Compose after navigation");
+            Console.WriteLine("Implicit, explicit, empty, nested folders, selected extraction, search and flat view PASS");
+        } finally {Directory.Delete(root,true);}
     }
     static void CheckTheme() {
         string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","theme-"+Guid.NewGuid().ToString("N"))).FullName;
@@ -342,7 +416,7 @@ class Render {
             if(((DataGrid)app.Window.FindName("List")).Items.Count!=2) return 2;
             ((TextBox)app.Window.FindName("Query")).Text=".txt";
             if(((DataGrid)app.Window.FindName("List")).Items.Count!=1)return 3;
-            CheckMeter(app);CheckEncodings(app);return 0;
+            CheckMeter(app);CheckEncodings(app);CheckNavigation(app);return 0;
         } catch(Exception e){Console.WriteLine(e);return 1;}
     }
 }

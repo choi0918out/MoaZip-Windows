@@ -15,6 +15,8 @@ namespace Moa {
         public string Name {get { return Path.GetFileName(Relative); }}
         public string Parent {get {return Path.GetDirectoryName(Relative);}}
         public bool Folder {get;set;}
+        // Implicit directories only exist in the browser. Their Id identifies a descendant for name decoding.
+        internal bool ImplicitFolder {get;set;}
         public bool Encrypted {get;set;}
         public long Size {get;set;}
         public long Packed {get;set;}
@@ -22,7 +24,6 @@ namespace Moa {
         public string SizeText {get{return Folder?"—":Bytes(Size);}}
         public string PackedText {get{return Folder?"—":Bytes(Packed);}}
         public string TimeText {get{return Modified==default(DateTime)?"—":Modified.ToString("yyyy-MM-dd HH:mm");}}
-        public string Glyph {get{return Folder?"\uE8B7":Encrypted?"\uE72E":"\uE8A5";}}
         public static string Bytes(long n) {
             if(n<0) return "—";
             double b=n; int i=0;
@@ -374,8 +375,11 @@ namespace Moa {
         public uint[] Expand(IEnumerable<Entry> selection) {
             if(selection==null) return Items.Select(x=>x.Id).ToArray();
             var ids=new HashSet<uint>();
-            var dirs=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach(var e in selection) {ids.Add(e.Id); if(e.Folder) dirs.Add(e.Relative);}
+            var dirs=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var e in selection) {
+                if(!e.ImplicitFolder)ids.Add(e.Id);
+                if(e.Folder)dirs.Add(e.Relative);
+            }
             if(dirs.Count>0) foreach(var e in Items)
                 for(string d=e.Parent;!String.IsNullOrEmpty(d);d=Path.GetDirectoryName(d))
                     if(dirs.Contains(d)){ids.Add(e.Id);break;}

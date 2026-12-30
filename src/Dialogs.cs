@@ -132,9 +132,10 @@ namespace Moa {
             return p.Show(delegate{next.Save(path);return true;},true)?next:current;
         }
         public static void Help(Window parent) {
-            var p=new Prompt(parent,"모아집   2.1","닫기");
+            var p=new Prompt(parent,"모아집   2.2","닫기");
             p.Note("Alt + Home    처음 화면으로 돌아가기\nCtrl + Shift + ,    화면·압축·압축 해제 설정\nCtrl + Shift + E    탐색기 연동 설정\nCtrl + O    압축 파일 열기\nCtrl + B    일괄 풀기\nCtrl + N    새로 압축하기\nCtrl + ,    성능 설정\nCtrl + P    비밀번호 관리\nCtrl + E    ZIP 파일명 인코딩 선택\nCtrl + F    압축 파일 안에서 검색\nCtrl + A    목록 전체 선택\nDelete      압축할 목록에서 선택한 항목 빼기");
-            p.Note("설정에서 기본 형식, 저장 위치와 중복 파일 처리를 변경할 수 있습니다. 폴더를 선택해 풀면 하위 파일도 함께 풀립니다. 검색 중에도 ‘전체 풀기’는 압축 파일 전체를 풉니다.");
+            p.Note("더블클릭 또는 Enter로 폴더를 열고, Alt + ↑ 또는 목록에서 Backspace로 상위 폴더로 이동합니다. 검색 결과에서 파일을 더블클릭하면 해당 파일이 있는 폴더를 엽니다.");
+            p.Note("설정에서 기본 형식, 저장 위치와 중복 파일 처리를 변경할 수 있습니다. 폴더를 선택해 풀면 하위 파일도 함께 풀립니다. ‘전체 풀기’는 항상 압축 파일 전체를 풉니다.");
             p.Note("ZIP과 7Z는 AES-256 암호화를 지원합니다. 7Z는 파일 이름도 숨깁니다. 분할한 7Z는 조각을 한 폴더에 모은 뒤 .001 파일을 여세요. TAR는 압축 없이 파일을 묶습니다. RAR는 열기와 풀기만 가능합니다.");
             p.Note("작업 창에서 처리 속도와 남은 시간, 저장장치 종류를 확인할 수 있습니다. 자동 모드는 저장장치에 따라 스레드 수를 조절합니다.");
             p.Note("ZIP은 호환성, Zstandard는 용량, LZ4는 속도를 고려할 때 권장합니다. Zstandard와 LZ4는 단일 파일을 압축하거나 여러 항목을 TAR로 묶습니다. 비밀번호와 분할은 지원하지 않습니다.");

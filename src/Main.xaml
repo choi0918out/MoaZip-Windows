@@ -364,13 +364,16 @@
       <DockPanel Name="ReadBar" LastChildFill="False">
        <Border DockPanel.Dock="Right" CornerRadius="8" Background="{DynamicResource Surface}" BorderThickness="1" BorderBrush="{DynamicResource Line}" Width="218">
         <DockPanel Margin="12,0,4,0"><TextBlock Text="&#xE721;" Style="{StaticResource Icon}" Foreground="{DynamicResource Muted}"/>
-         <Grid><TextBlock Name="Hint" Text="이름 또는 경로 검색" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
+         <Button Name="ClearQuery" DockPanel.Dock="Right" Style="{StaticResource Bare}" Width="27" Height="28" Padding="0" ToolTip="검색 지우기  Esc" AutomationProperties.Name="검색 지우기" Visibility="Collapsed">
+          <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE711;" FontSize="11"/>
+         </Button>
+         <Grid><TextBlock Name="Hint" Text="압축 파일 전체 검색" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
           <TextBox Name="Query" Background="Transparent" BorderThickness="0" Padding="0" ToolTip="Ctrl+F"/></Grid>
         </DockPanel>
        </Border>
-       <Button Name="All" Style="{StaticResource Primary}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE896;"/><TextBlock Text="전체 풀기"/></StackPanel></Button>
+       <Button Name="All" ToolTip="현재 폴더나 검색 결과와 관계없이 압축 파일 전체를 풉니다." Style="{StaticResource Primary}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE896;"/><TextBlock Text="전체 풀기"/></StackPanel></Button>
        <Button Name="Smart" Content="알아서 풀기" Margin="8,0,0,0" ToolTip="압축 파일 옆에 전체를 풉니다. 최상위 항목이 여러 개일 때만 새 폴더를 만듭니다."/>
-       <Button Name="Selected" Content="선택 풀기" Margin="8,0" IsEnabled="False"/>
+       <Button Name="Selected" ToolTip="선택한 파일과 폴더의 하위 항목을 원래 경로대로 풉니다." Content="선택 풀기" Margin="8,0" IsEnabled="False"/>
        <Button Name="Test"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE73E;"/><TextBlock Text="무결성 검사"/></StackPanel></Button>
       </DockPanel>
       <StackPanel Name="WriteBar" Orientation="Horizontal">
@@ -380,21 +383,56 @@
        <Button Name="UseSaved" Content="저장한 비밀번호 사용" Margin="8,0,0,0"/>
       </StackPanel>
      </Grid>
-     <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="1,5,1,6">
+     <DockPanel Grid.Row="2">
+      <DockPanel DockPanel.Dock="Top" Name="Navigation" Margin="0,0,0,9" Height="34">
+       <Button DockPanel.Dock="Right" Name="ViewMode" Height="34" Padding="11,0" Margin="10,0,0,0">
+        <StackPanel Orientation="Horizontal">
+         <TextBlock Name="ViewIcon" Style="{StaticResource Icon}" Text="&#xEA37;" FontSize="14"/>
+         <TextBlock Name="ViewLabel" Text="전체 목록" FontSize="13"/>
+        </StackPanel>
+       </Button>
+       <Button Name="UpFolder" Height="34" Width="36" Padding="0" Margin="0,0,7,0" ToolTip="상위 폴더  Alt+↑" AutomationProperties.Name="상위 폴더">
+        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74A;"/>
+       </Button>
+       <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="7" Padding="2,0">
+        <DockPanel>
+         <Button Name="ArchiveRoot" Style="{StaticResource Bare}" Height="30" Padding="8,0" ToolTip="압축 파일의 최상위로 이동">
+          <StackPanel Orientation="Horizontal">
+           <Path Data="M1,1 H6 L8,3 H15 V12 H1 Z M1,5 H15" Stroke="{DynamicResource AccentText}" StrokeThickness="1.3" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,6,0"/>
+           <TextBlock Text="최상위" FontSize="13"/>
+          </StackPanel>
+         </Button>
+         <StackPanel Name="Crumbs" Orientation="Horizontal" ClipToBounds="True"/>
+        </DockPanel>
+       </Border>
+      </DockPanel>
+     <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="1,5,1,6">
       <Grid>
        <DataGrid Name="List">
         <DataGrid.Columns>
          <DataGridTemplateColumn Header="이름" SortMemberPath="Name" Width="2.1*" MinWidth="135">
           <DataGridTemplateColumn.CellTemplate><DataTemplate><DockPanel>
-           <TextBlock Text="{Binding Glyph}">
-            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
-             <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
-             <Style.Triggers>
-              <DataTrigger Binding="{Binding Folder}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Warning}"/></DataTrigger>
-              <DataTrigger Binding="{Binding Encrypted}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Secure}"/></DataTrigger>
-             </Style.Triggers>
-            </Style></TextBlock.Style>
-           </TextBlock>
+           <Canvas Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,9,0">
+            <Path StrokeThickness="1.3" StrokeLineJoin="Round">
+             <Path.Style>
+              <Style TargetType="Path">
+               <Setter Property="Stroke" Value="{DynamicResource AccentText}"/>
+               <Setter Property="Data" Value="M4,1.5 H10 L14.5,6 V16.5 H4 Z M10,1.5 V6 H14.5 M6.5,9 H12 M6.5,12 H10"/>
+               <Style.Triggers>
+                <DataTrigger Binding="{Binding Encrypted}" Value="True">
+                 <Setter Property="Stroke" Value="{DynamicResource Secure}"/>
+                 <Setter Property="Data" Value="M3,7.5 H15 V16 H3 Z M5.5,7.5 V5 A3.5,3.5 0 0 1 12.5,5 V7.5 M9,10 V13"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Folder}" Value="True">
+                 <Setter Property="Stroke" Value="{DynamicResource Warning}"/>
+                 <Setter Property="Fill" Value="{DynamicResource FolderFill}"/>
+                 <Setter Property="Data" Value="M1,4 Q1,3 2,3 H7 L9,5 H16 Q17,5 17,6 V14 Q17,15 16,15 H2 Q1,15 1,14 Z M1,7 H17"/>
+                </DataTrigger>
+               </Style.Triggers>
+              </Style>
+             </Path.Style>
+            </Path>
+           </Canvas>
            <TextBlock Text="{Binding Name}" Style="{StaticResource Cell}"/>
           </DockPanel></DataTemplate></DataGridTemplateColumn.CellTemplate>
          </DataGridTemplateColumn>
@@ -407,6 +445,7 @@
        <TextBlock Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,34,0,0" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
       </Grid>
      </Border>
+     </DockPanel>
      <Grid Name="Settings" Grid.Row="3" Margin="0,16,0,2">
       <Grid.ColumnDefinitions><ColumnDefinition Width="132"/><ColumnDefinition Width="106"/><ColumnDefinition Width="120"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel Margin="0,0,12,0"><TextBlock Style="{StaticResource Label}" Text="압축 형식"/><ComboBox Name="Format" SelectedIndex="0"><ComboBoxItem>ZIP</ComboBoxItem><ComboBoxItem>7Z</ComboBoxItem><ComboBoxItem>TAR</ComboBoxItem><ComboBoxItem>Zstandard</ComboBoxItem><ComboBoxItem>LZ4</ComboBoxItem></ComboBox></StackPanel>

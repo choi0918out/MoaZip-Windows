@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -96,12 +96,7 @@ namespace Moa {
             };
             C<CheckBox>("Bundle").Click+=delegate{Update();};
             table.SelectionChanged+=delegate{ Update(); Window.Dispatcher.BeginInvoke(new Action(Update)); };
-            query.TextChanged+=delegate {
-                string key=query.Text.Trim(); Visible("Hint",query.Text.Length==0);
-                if(mode!=1 || table.ItemsSource==null) return;
-                table.Items.Filter=x=>((Entry)x).Relative.IndexOf(key,StringComparison.OrdinalIgnoreCase)>=0;
-                Update();
-            };
+            SetupNavigation();
             Window.PreviewKeyDown+=KeyDown;
             Window.PreviewDragOver+=delegate(object s,DragEventArgs e) {
                 e.Effects=active==null && e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
@@ -132,6 +127,7 @@ namespace Moa {
         }
         void KeyDown(object sender,KeyEventArgs e) {
             if(active!=null) { if(e.Key==Key.Escape) Cancel(); return; }
+            if(NavigationKey(e)){e.Handled=true;return;}
             if(Keyboard.Modifiers==ModifierKeys.Alt && (e.Key==Key.Home || e.SystemKey==Key.Home)){
                 GoHome();e.Handled=true;return;
             }
@@ -181,7 +177,9 @@ namespace Moa {
             requirePassword=false;
             Text("PassLabel").Text="비밀번호 (선택)";
             foreach(var item in C<ComboBox>("Format").Items.Cast<ComboBoxItem>())item.IsEnabled=true;
-            if(mode!=1){archive=null;secret=null;}
+            if(mode!=1){archive=null;secret=null;rootFolder=null;}
+            currentFolder=null;flatList=false;
+            Visible("Navigation",mode==1);
             paths.Clear(); query.Clear();
             if(table.Items.Filter!=null)table.Items.Filter=null;
             C<PasswordBox>("Pass").Clear();C<PasswordBox>("Confirm").Clear();
@@ -204,7 +202,15 @@ namespace Moa {
             Window.Title=(mode==0?"모아집":Text("Heading").Text+"  ·  모아집");
             if(mode==1) Text("Type").Text=archive.Codec>=4?(archive.Codec==5?"TAR.ZST":"TAR.LZ4"):Volumes.First(archive.FileName)?"7Z 분할":Path.GetExtension(archive.FileName).TrimStart('.').ToUpperInvariant();
             EncodingLabel();
-            table.ItemsSource=mode==1?archive.Items:paths;
+            if(mode==1) {
+                currentFolder=rootFolder;
+                ShowFolder();
+            } else {
+                table.Columns[4].Visibility=Visibility.Visible;
+                table.ItemsSource=paths;
+                C<StackPanel>("Crumbs").Children.Clear();
+                C<StackPanel>("Crumbs").ToolTip=null;
+            }
             foreach(var c in table.Columns) c.SortDirection=null;
             Options(); Update();
         }
@@ -238,14 +244,14 @@ namespace Moa {
             int n=table.SelectedItems.Count;
             Btn("Selected").IsEnabled=n>0;Btn("Remove").IsEnabled=n>0;Btn("Save").IsEnabled=paths.Count>0;
             Visible("Empty",table.Items.Count==0);
-            Text("Empty").Text=mode==2?"압축할 파일과 폴더를 추가하거나 여기에 끌어 놓으세요.":query.Text.Length>0?"검색 결과가 없습니다.":"빈 압축 파일입니다.";
+            Text("Empty").Text=mode==2?"압축할 파일과 폴더를 추가하거나 여기에 끌어 놓으세요.":Searching?"검색 결과가 없습니다.":currentFolder!=null && currentFolder.Parent!=null?"빈 폴더입니다.":"빈 압축 파일입니다.";
             if(mode==0) {
                 Text("Status").Text="열기   ZIP · 7Z · RAR · TAR · ZST · LZ4 · GZ · XZ · BZ2 · CAB · ISO";
                 Text("Info").Text="만들기   ZIP · 7Z · TAR · ZST · LZ4";
             } else if(mode==1 && archive!=null) {
                 Btn("Smart").IsEnabled=Btn("All").IsEnabled=archive.Items.Count>0;
                 Text("Status").Text=String.Format("전체 {0:N0}개    {1}{2}",archive.Items.Count,
-                    query.Text.Length>0?"검색 "+table.Items.Count+"개    ":"",n>0?n+"개 선택":"");
+                    Searching?"검색 "+table.Items.Count+"개    ":flatList?"":"현재 폴더 "+table.Items.Count+"개    ",n>0?n+"개 선택":"");
                 Text("Info").Text=archive.Engine+"    ·    "+Entry.Bytes(archive.Length);
             } else {
                 Text("Status").Text=paths.Count+"개 항목"+(n>0?"    "+n+"개 선택":"");
@@ -436,23 +442,24 @@ namespace Moa {
             if(active!=null || archive==null || archive.Names==null || archive.Names.Fixed)return false;
             if(archive.Names.Requested==page)return true;
             Archive previous=archive, next=null;
-            uint[] selected=table.SelectedItems.Cast<Entry>().Select(e=>e.Id).ToArray();
+            var selected=new HashSet<uint>(table.SelectedItems.Cast<Entry>().Select(e=>e.Id));
+            ArchiveFolder index=null;
             return await Run("파일명 다시 읽는 중",job=>{
                 next=Archive.Open(previous.FileName,job,page);
                 if(!previous.SameFile(next))throw new IOException("압축 파일이 변경되었습니다. 다시 열어 주세요.");
+                index=ArchiveFolder.Build(next,job.Token);
             },secret,value=>{
                 archive=next;secret=value;
-                query.Clear();
-                table.ItemsSource=next.Items;
-                foreach(var column in table.Columns)column.SortDirection=null;
-                foreach(uint id in selected)table.SelectedItems.Add(next.Items[(int)id]);
+                rootFolder=index;
+                currentFolder=currentFolder.Remap(index,next);
+                ShowFolder();
+                foreach(Entry entry in table.Items)if(selected.Contains(entry.Id))table.SelectedItems.Add(entry);
                 EncodingLabel();Update();
             },previous.FileName);
         }
         internal async void Open(string file) {await OpenArchive(file);}
-        async Task<bool> OpenArchive(string file) {
-            Archive result=null;
-            return await Run("압축 파일 여는 중",j=>result=Archive.Open(file,j),null,p=>{archive=result;secret=p;Switch(1);},file);
+        Task<bool> OpenArchive(string file) {
+            return Browse(file,null,false);
         }
         async void Extract(bool selected,bool test) {
             var ids=archive.Expand(selected?table.SelectedItems.Cast<Entry>():null);
@@ -503,10 +510,18 @@ namespace Moa {
             if(File.Exists(d.FileName)){Error("같은 이름의 파일이 있습니다. 다른 이름을 선택해 주세요.");return;}
             bool done=await Run("압축하는 중",j=>Archive.Create(src,d.FileName,level,j,split),pass,p=>{});
             if(!done)return;
+            await Browse(d.FileName+(split>0?".001":""),pass,true);
+        }
+        async Task<bool> Browse(string file,string password,bool created) {
             Archive result=null;
-            await Run("저장한 압축 파일 여는 중",j=>result=Archive.Open(d.FileName+(split>0?".001":""),j),pass,p=>{
-                archive=result;secret=String.IsNullOrEmpty(p)?null:p;Switch(1);Text("Status").Text="압축 완료    "+archive.FileName;
-            });
+            ArchiveFolder index=null;
+            return await Run(created?"저장한 압축 파일 여는 중":"압축 파일 여는 중",j=>{
+                result=Archive.Open(file,j);
+                index=ArchiveFolder.Build(result,j.Token);
+            },password,p=>{
+                archive=result;rootFolder=index;secret=String.IsNullOrEmpty(p)?null:p;Switch(1);
+                if(created)Text("Status").Text="압축 완료    "+archive.FileName;
+            },created?null:file);
         }
         [STAThread] public static void Main(string[] args) {
             var application=new Application();

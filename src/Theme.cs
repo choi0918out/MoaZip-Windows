@@ -90,6 +90,7 @@ namespace Moa {
             pair("Header","#EFF4F6","#2B333E");pair("Rule","#E9EFF2","#303945");
             pair("Thumb","#BBC9D0","#536272");pair("Scrim","#66212E39","#99040910");
             pair("Failure","#AC2828","#FF9898");pair("Warning","#865207","#F4C16A");
+            pair("FolderFill","#FFDA80","#815614");
             pair("Secure","#79439C","#D5A3FA");pair("Success","#006552","#78E9BA");
             set("Accent",primary);set("OnAccent",Ink(primary));set("AccentText",emphasis);
             set("Soft",soft);set("Selected",selected);set("AccentLine",Mix(surface,emphasis,.38));
