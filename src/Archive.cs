@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace Moa {
-    public sealed class Entry {
+    public sealed partial class Entry {
         public uint Id;
         public uint Crc;
         public string Relative {get;set;}

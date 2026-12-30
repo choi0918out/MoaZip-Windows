@@ -15,6 +15,8 @@ namespace Moa {
         internal ColorMode Mode;
         internal string Hex=Swatches[0];
         internal int Density=1;
+        internal int Layout; // 0 list, 1 folder tree and detail columns, 2 tree and inspector
+        internal bool SystemIcons;
         internal Theme Copy(){return (Theme)MemberwiseClone();}
         internal static string Normalize(string text) {
             text=text.Trim();
@@ -27,15 +29,17 @@ namespace Moa {
             try {
                 if(File.Exists(path) && new FileInfo(path).Length<80) {
                     string[] fields=File.ReadAllText(path).Trim().Split(',');
-                    int mode,density;
-                    if(fields.Length==3 && int.TryParse(fields[0],out mode) && mode>=0 && mode<=2 &&
+                    int mode,density,layout=0;
+                    if(fields.Length==5 && (!int.TryParse(fields[3],out layout) || layout<0 || layout>2 ||
+                        (fields[4]!="0" && fields[4]!="1")))return new Theme();
+                    if((fields.Length==3 || fields.Length==5) && int.TryParse(fields[0],out mode) && mode>=0 && mode<=2 &&
                         Normalize(fields[1])!=null && int.TryParse(fields[2],out density) && density>=0 && density<=2)
-                        return new Theme{Mode=(ColorMode)mode,Hex=Normalize(fields[1]),Density=density};
+                        return new Theme{Mode=(ColorMode)mode,Hex=Normalize(fields[1]),Density=density,Layout=layout,SystemIcons=fields.Length==5 && fields[4]=="1"};
                 }
             } catch(IOException){} catch(UnauthorizedAccessException){}
             return new Theme();
         }
-        internal void Save(string path) { Performance.WriteSetting(path,(int)Mode+","+Hex+","+Density); }
+        internal void Save(string path) { Performance.WriteSetting(path,(int)Mode+","+Hex+","+Density+","+Layout+","+(SystemIcons?"1":"0")); }
         internal bool Dark {
             get {
                 if(Mode!=ColorMode.System)return Mode==ColorMode.Dark;
@@ -96,8 +100,10 @@ namespace Moa {
             set("Soft",soft);set("Selected",selected);set("AccentLine",Mix(surface,emphasis,.38));
             set("ArtFront",Mix(accent,Colors.White,.15));set("ArtBack",Mix(accent,Colors.Black,.28));
             set("ArtFold",Mix(accent,Colors.White,.65));set("ArtMark",Mix(accent,Colors.Black,.5));
+            r["ExplorerRowHeight"]=new[]{20.0,23.0,29.0}[Density];
             r["FileRowHeight"]=new[]{30.0,38.0,46.0}[Density];
             r["DarkMode"]=dark;
+            r["FileSymbol"]=r[SystemIcons?"WindowsSymbol":"MoaSymbol"];
             TintTitle(owner,dark);
             foreach(Window dialog in owner.OwnedWindows)TintTitle(dialog,dark);
         }

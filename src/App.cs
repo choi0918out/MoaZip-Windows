@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyVersion("2.4.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -96,15 +96,15 @@ namespace Moa {
             };
             C<CheckBox>("Bundle").Click+=delegate{Update();};
             table.SelectionChanged+=delegate{ Update(); Window.Dispatcher.BeginInvoke(new Action(Update)); };
-            SetupNavigation();SetupPreview();
+            SetupNavigation();SetupPreview();SetupFileView();SetupDragOut();
             Window.PreviewKeyDown+=KeyDown;
             Window.PreviewDragOver+=delegate(object s,DragEventArgs e) {
-                e.Effects=active==null && e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
+                e.Effects=!dragging && active==null && e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
                 e.Handled=true;
             };
             Window.PreviewDrop+=delegate(object s,DragEventArgs e) {
                 e.Handled=true;
-                if(active==null && e.Data.GetDataPresent(DataFormats.FileDrop)) Receive((string[])e.Data.GetData(DataFormats.FileDrop));
+                if(!dragging && active==null && e.Data.GetDataPresent(DataFormats.FileDrop)) Receive((string[])e.Data.GetData(DataFormats.FileDrop));
             };
             Window.Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e) {
                 if(active!=null) { e.Cancel=true; closing=true; Cancel(); }
@@ -213,6 +213,7 @@ namespace Moa {
             } else {
                 table.Columns[4].Visibility=Visibility.Visible;
                 table.ItemsSource=paths;
+                ApplyFileLayout();
                 C<StackPanel>("Crumbs").Children.Clear();
                 C<StackPanel>("Crumbs").ToolTip=null;
             }
@@ -246,6 +247,7 @@ namespace Moa {
         void Update() {
             Text("Status").ToolTip=null;
             if(mode==3){UpdateBatch();return;}
+            if(mode==1 && appearance.Layout==2)UpdateInspector();
             int n=table.SelectedItems.Count;
             Btn("PreviewItem").IsEnabled=mode==1 && n==1 && PreviewData.Kind(table.SelectedItem as Entry)!=PreviewKind.None;
             Btn("PreviewItem").ToolTip=Btn("PreviewItem").IsEnabled?"파일 미리보기 또는 내부 압축 파일 열기  Space":

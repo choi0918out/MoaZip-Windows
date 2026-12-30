@@ -74,9 +74,10 @@
  <Border Background="{DynamicResource Page}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="12,24,12,18">
   <DockPanel>
    <TextBlock Text="설정" FontSize="22" FontWeight="Bold" DockPanel.Dock="Top" Margin="10,0,0,23"/>
-   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.3" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
+   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.4" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
    <StackPanel>
     <Button Name="Page0" Style="{StaticResource Tab}" Content="화면 꾸미기" Tag="&#xE790;"/>
+    <Button Name="Page3" Style="{StaticResource Tab}" Content="파일 목록" Tag="&#xE8FD;"/>
     <Button Name="Page1" Style="{StaticResource Tab}" Content="압축 설정" Tag="&#xE710;"/>
     <Button Name="Page2" Style="{StaticResource Tab}" Content="압축 해제 설정" Tag="&#xE896;"/>
     <Border Background="{DynamicResource Line}" Height="1" Margin="10,18,10,14"/>
@@ -112,6 +113,17 @@
     <Border Height="1" Background="{DynamicResource Rule}" Margin="0,20"/>
     <TextBlock Text="목록 줄 간격" Style="{StaticResource Section}" Margin="0,0,0,10"/>
     <UniformGrid Name="Spacing" Rows="1" Columns="3" Margin="-4,0"/>
+   </StackPanel>
+   <StackPanel Name="Panel3" Visibility="Collapsed">
+    <TextBlock Text="파일 목록" FontSize="22" FontWeight="Bold"/>
+    <TextBlock Text="압축 파일을 열었을 때의 화면을 선택하세요." Style="{StaticResource Guide}" Margin="0,7,0,0"/>
+    <TextBlock Text="화면 구성" Style="{StaticResource Section}" Margin="0,20,0,10"/>
+    <UniformGrid Name="Layouts" Rows="1" Columns="3" Margin="-5,0"/>
+    <TextBlock Name="LayoutHint" Style="{StaticResource Guide}" Margin="0,10,0,0"/>
+    <Border Background="{DynamicResource Rule}" Height="1" Margin="0,19"/>
+    <TextBlock Text="파일과 폴더 아이콘" Style="{StaticResource Section}" Margin="0,0,0,10"/>
+    <UniformGrid Name="IconChoices" Rows="1" Columns="2" Margin="-5,0"/>
+    <TextBlock Text="Windows 아이콘은 이 PC의 파일 연결에 따라 달라집니다. 압축 파일을 풀거나 기본 앱을 변경하지 않습니다." Style="{StaticResource Guide}" Margin="0,12,0,0"/>
    </StackPanel>
    <StackPanel Name="Panel1" Visibility="Collapsed">
     <TextBlock Text="압축 설정" FontSize="22" FontWeight="Bold"/>

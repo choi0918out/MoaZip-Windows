@@ -17,6 +17,7 @@ namespace Moa {
             bool committed=false;
             try {
                 var dialog=new Preferences(Window,appearance,themePath,defaults,optionsPath);
+                dialog.ViewChanged=ApplyFileLayout;
                 dialog.Link("Tune",delegate{
                     string location=archive!=null?archive.FileName:paths.Count>0?paths[0].Source:null;
                     settings=Prompt.Tune(dialog.Host,settings,prefs,location);
@@ -39,7 +40,7 @@ namespace Moa {
                     }
                 }
             } finally {
-                if(!committed){appearance=original;original.Apply(Window);}
+                if(!committed){appearance=original;original.Apply(Window);ApplyFileLayout();}
             }
         }
     }
@@ -94,8 +95,10 @@ namespace Moa {
                 choice.Background=Theme.Brush(Theme.Parse(color));choice.Foreground=Theme.Brush(Theme.Ink(Theme.Parse(color)));
             }
             Link("Picker",Pick);
+            InitFileView();
             InitOperations(options);
             Link("Reset",delegate{
+                if(page==3){state.Layout=0;state.SystemIcons=false;Refresh();return;}
                 if(page!=0){SetOptions(new OperationDefaults(),page);return;}
                 state.Mode=ColorMode.System;state.Density=1;state.Hex=Theme.Swatches[0];Refresh();});
             Link("SaveTheme",()=>SaveSettings(path,optionsPath));
@@ -115,10 +118,12 @@ namespace Moa {
         }
         void Refresh() {
             updating=true;
+            Select("Layouts",state.Layout);Select("IconChoices",state.SystemIcons?1:0);
             Select("Themes",(int)state.Mode);Select("Spacing",state.Density);
             hex.Text=state.Hex;
             updating=false;
             ChangeColor();
+            RefreshFileView();
         }
         void ChangeColor() {
             string value=Theme.Normalize(hex.Text);

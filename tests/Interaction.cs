@@ -122,6 +122,28 @@ class Interaction {
             Click((Button)view.FindName("SaveTheme"));
         });
         if(app.defaults.Format!=0 || app.defaults.Conflict!=DuplicateAction.Rename)throw new Exception("Reset");
+        show(view=>{
+            Click((Button)view.FindName("Page3"));
+            ((RadioButton)((Panel)view.FindName("Layouts")).Children[1]).IsChecked=true;
+            ((RadioButton)((Panel)view.FindName("IconChoices")).Children[1]).IsChecked=true;
+            Picture(view,"layout24");
+            if(app.appearance.Layout!=1 || !app.appearance.SystemIcons)throw new Exception("File view preview");
+            Click((Button)view.FindName("Dismiss"));
+        });
+        if(app.appearance.Layout!=0 || app.appearance.SystemIcons)throw new Exception("Cancel layout");
+        show(view=>{
+            Click((Button)view.FindName("Page3"));
+            ((RadioButton)((Panel)view.FindName("Layouts")).Children[2]).IsChecked=true;
+            ((RadioButton)((Panel)view.FindName("IconChoices")).Children[1]).IsChecked=true;
+            Click((Button)view.FindName("SaveTheme"));
+        });
+        if(Theme.Load(file).Layout!=2 || !Theme.Load(file).SystemIcons)throw new Exception("Save layout");
+        show(view=>{
+            Click((Button)view.FindName("Page3"));Click((Button)view.FindName("Reset"));
+            Click((Button)view.FindName("SaveTheme"));
+        });
+        if(Theme.Load(file).Layout!=0 || Theme.Load(file).SystemIcons || Theme.Load(file).Hex!="#3986DE")throw new Exception("Reset layout");
+        Console.WriteLine("File layout and icon choices preview, save, cancel and reset PASS");
         Console.WriteLine("Default pack, extract, save, cancel, reset and batch preset PASS");
         Console.WriteLine("Appearance preview, save, reset, shortcut, custom colors, cancel PASS");
     }

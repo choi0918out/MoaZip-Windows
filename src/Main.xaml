@@ -148,6 +148,7 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Thickness x:Key="CellInset">12,0,12,0</Thickness>
   <Style TargetType="DataGrid">
    <Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="IsReadOnly" Value="True"/>
    <Setter Property="CanUserReorderColumns" Value="False"/><Setter Property="CanUserResizeRows" Value="False"/><Setter Property="HeadersVisibility" Value="Column"/>
@@ -162,11 +163,12 @@
   <Style TargetType="DataGridCell">
    <Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{DynamicResource Text}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell">
-    <Border Background="{TemplateBinding Background}" Padding="12,0"><ContentPresenter VerticalAlignment="Center" /></Border>
+    <Border Background="{TemplateBinding Background}" Padding="{DynamicResource CellInset}"><ContentPresenter VerticalAlignment="Center" /></Border>
    </ControlTemplate></Setter.Value></Setter>
    <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource Selected}"/><Setter Property="Foreground" Value="{DynamicResource AccentText}"/></Trigger></Style.Triggers>
   </Style>
   <Style x:Key="Cell" TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="ToolTip" Value="{Binding Relative}"/></Style>
+  <Style x:Key="TypeCell" TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="ToolTip" Value="{Binding KindLabel}"/></Style>
   <Style x:Key="Number" TargetType="TextBlock"><Setter Property="HorizontalAlignment" Value="Right"/></Style>
   <Style TargetType="ContextMenu" x:Key="EncodingPopup">
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
@@ -190,6 +192,60 @@
      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <DataTemplate x:Key="MoaSymbol">
+           <Canvas Width="18" Height="18" VerticalAlignment="Center">
+            <Path StrokeThickness="1.3" StrokeLineJoin="Round">
+             <Path.Style>
+              <Style TargetType="Path">
+               <Setter Property="Stroke" Value="{DynamicResource AccentText}"/>
+               <Setter Property="Data" Value="M4,1.5 H10 L14.5,6 V16.5 H4 Z M10,1.5 V6 H14.5 M6.5,9 H12 M6.5,12 H10"/>
+               <Style.Triggers>
+                <DataTrigger Binding="{Binding Encrypted}" Value="True">
+                 <Setter Property="Stroke" Value="{DynamicResource Secure}"/>
+                 <Setter Property="Data" Value="M3,7.5 H15 V16 H3 Z M5.5,7.5 V5 A3.5,3.5 0 0 1 12.5,5 V7.5 M9,10 V13"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Folder}" Value="True">
+                 <Setter Property="Stroke" Value="{DynamicResource Warning}"/>
+                 <Setter Property="Fill" Value="{DynamicResource FolderFill}"/>
+                 <Setter Property="Data" Value="M1,4 Q1,3 2,3 H7 L9,5 H16 Q17,5 17,6 V14 Q17,15 16,15 H2 Q1,15 1,14 Z M1,7 H17"/>
+                </DataTrigger>
+               </Style.Triggers>
+              </Style>
+             </Path.Style>
+            </Path>
+           </Canvas>
+  </DataTemplate>
+  <DataTemplate x:Key="WindowsSymbol">
+   <Grid Width="18" Height="18">
+    <Image Source="{Binding NativeIcon}" Width="16" Height="16" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality"/>
+    <ContentPresenter x:Name="Fallback" Visibility="Collapsed" Content="{Binding}" ContentTemplate="{StaticResource MoaSymbol}"/>
+    <Border Name="SecureMark" Visibility="Collapsed" Background="{DynamicResource Surface}" CornerRadius="3" HorizontalAlignment="Right" VerticalAlignment="Bottom" Padding="1">
+     <TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource Secure}"/>
+    </Border>
+   </Grid>
+   <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding NativeIcon}" Value="{x:Null}"><Setter TargetName="Fallback" Property="Visibility" Value="Visible"/></DataTrigger>
+    <DataTrigger Binding="{Binding Encrypted}" Value="True"><Setter TargetName="SecureMark" Property="Visibility" Value="Visible"/></DataTrigger>
+   </DataTemplate.Triggers>
+  </DataTemplate>
+  <Style x:Key="PaneGrip" TargetType="GridSplitter">
+   <Setter Property="Width" Value="7"/><Setter Property="HorizontalAlignment" Value="Stretch"/>
+   <Setter Property="ResizeDirection" Value="Columns"/><Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="GridSplitter">
+    <Grid Background="Transparent">
+     <Border Width="1" Background="{DynamicResource Line}"/>
+     <Border Name="Grip" Width="3" Height="30" CornerRadius="2" Background="{DynamicResource Thumb}"/>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentText}"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="PaneHeading" TargetType="TextBlock">
+   <Setter Property="Height" Value="34"/><Setter Property="Padding" Value="12,7,0,0"/>
+   <Setter Property="Background" Value="{DynamicResource Header}"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="FontSize" Value="13"/>
   </Style>
  </Window.Resources>
  <Grid>
@@ -374,7 +430,7 @@
        </Border>
        <Button Name="All" ToolTip="현재 폴더나 검색 결과와 관계없이 압축 파일 전체를 풉니다." Style="{StaticResource Primary}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE896;"/><TextBlock Text="전체 풀기"/></StackPanel></Button>
        <Button Name="Smart" Content="알아서 풀기" Margin="8,0,0,0" ToolTip="압축 파일 옆에 전체를 풉니다. 최상위 항목이 여러 개일 때만 새 폴더를 만듭니다."/>
-       <Button Name="Selected" ToolTip="선택한 파일과 폴더의 하위 항목을 원래 경로대로 풉니다." Content="선택 풀기" Margin="8,0" IsEnabled="False"/>
+       <Button Name="Selected" ToolTip="선택한 항목을 원래 경로대로 풉니다. 목록에서 탐색기로 끌어 놓으면 선택한 항목만 바로 풉니다." Content="선택 풀기" Margin="8,0" IsEnabled="False"/>
        <Button Name="Test"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE73E;"/><TextBlock Text="무결성 검사"/></StackPanel></Button>
       </DockPanel>
       <StackPanel Name="WriteBar" Orientation="Horizontal">
@@ -411,32 +467,62 @@
        </Border>
       </DockPanel>
      <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="1,5,1,6">
-      <Grid>
-       <DataGrid Name="List">
+      <Grid Name="FilePanes">
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="0"/><ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*" MinWidth="270"/>
+        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="0"/>
+       </Grid.ColumnDefinitions>
+       <DockPanel Name="FolderPane" Visibility="Collapsed">
+        <TextBlock Name="TreeHeading" Text="폴더 구조" Style="{StaticResource PaneHeading}" DockPanel.Dock="Top"/>
+        <ListBox Name="FolderTree" BorderThickness="0" Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}" FontSize="13"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True" VirtualizingStackPanel.VirtualizationMode="Recycling"
+                 AutomationProperties.Name="압축 파일 폴더 구조" TextSearch.TextPath="Item.Name">
+         <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem">
+           <Setter Property="Height" Value="32"/>
+           <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Row" Padding="3,0" Background="Transparent" Height="{TemplateBinding Height}" CornerRadius="3" Margin="3,0">
+             <ContentPresenter VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Header}"/></Trigger>
+             <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="Row" Property="Background" Value="{DynamicResource Selected}"/>
+              <Setter Property="Foreground" Value="{DynamicResource AccentText}"/><Setter Property="FontWeight" Value="SemiBold"/>
+             </Trigger>
+            </ControlTemplate.Triggers>
+           </ControlTemplate></Setter.Value></Setter>
+           <Style.Triggers>
+            <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
+             <Setter Property="Height" Value="{DynamicResource ExplorerRowHeight}"/>
+            </DataTrigger>
+           </Style.Triggers>
+          </Style>
+         </ListBox.ItemContainerStyle>
+         <ListBox.ItemTemplate>
+          <DataTemplate>
+           <DockPanel Margin="{Binding Indent}" ToolTip="{Binding PathLabel}">
+            <Button Content="{Binding Arrow}" Visibility="{Binding ArrowVisible}" FontFamily="Segoe MDL2 Assets" FontSize="10" Padding="0" Height="22" Width="18" Style="{StaticResource Bare}" Focusable="False" AutomationProperties.Name="폴더 펼치기 또는 접기"/>
+            <ContentPresenter Content="{Binding Item}" ContentTemplate="{DynamicResource FileSymbol}" Width="18" Height="18" Margin="0,0,5,0" VerticalAlignment="Center"/>
+            <TextBlock Text="{Binding Item.Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+           </DockPanel>
+          </DataTemplate>
+         </ListBox.ItemTemplate>
+        </ListBox>
+       </DockPanel>
+       <GridSplitter Name="FolderGrip" Grid.Column="1" Style="{StaticResource PaneGrip}" Visibility="Collapsed" AutomationProperties.Name="폴더 영역 너비"/>
+       <DataGrid Name="List" Grid.Column="2" GridLinesVisibility="None">
+        <DataGrid.RowStyle>
+         <Style TargetType="DataGridRow">
+          <Setter Property="Background" Value="{DynamicResource Surface}"/>
+          <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Header}"/></Trigger></Style.Triggers>
+         </Style>
+        </DataGrid.RowStyle>
         <DataGrid.Columns>
          <DataGridTemplateColumn Header="이름" SortMemberPath="Name" Width="2.1*" MinWidth="135">
           <DataGridTemplateColumn.CellTemplate><DataTemplate><DockPanel>
-           <Canvas Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,9,0">
-            <Path StrokeThickness="1.3" StrokeLineJoin="Round">
-             <Path.Style>
-              <Style TargetType="Path">
-               <Setter Property="Stroke" Value="{DynamicResource AccentText}"/>
-               <Setter Property="Data" Value="M4,1.5 H10 L14.5,6 V16.5 H4 Z M10,1.5 V6 H14.5 M6.5,9 H12 M6.5,12 H10"/>
-               <Style.Triggers>
-                <DataTrigger Binding="{Binding Encrypted}" Value="True">
-                 <Setter Property="Stroke" Value="{DynamicResource Secure}"/>
-                 <Setter Property="Data" Value="M3,7.5 H15 V16 H3 Z M5.5,7.5 V5 A3.5,3.5 0 0 1 12.5,5 V7.5 M9,10 V13"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding Folder}" Value="True">
-                 <Setter Property="Stroke" Value="{DynamicResource Warning}"/>
-                 <Setter Property="Fill" Value="{DynamicResource FolderFill}"/>
-                 <Setter Property="Data" Value="M1,4 Q1,3 2,3 H7 L9,5 H16 Q17,5 17,6 V14 Q17,15 16,15 H2 Q1,15 1,14 Z M1,7 H17"/>
-                </DataTrigger>
-               </Style.Triggers>
-              </Style>
-             </Path.Style>
-            </Path>
-           </Canvas>
+           <ContentPresenter Content="{Binding}" ContentTemplate="{DynamicResource FileSymbol}" Width="18" Height="18" Margin="0,0,5,0" VerticalAlignment="Center"/>
            <TextBlock Text="{Binding Name}" Style="{StaticResource Cell}"/>
           </DockPanel></DataTemplate></DataGridTemplateColumn.CellTemplate>
          </DataGridTemplateColumn>
@@ -444,9 +530,25 @@
          <DataGridTextColumn Header="압축 크기" Width="112" Binding="{Binding PackedText}" SortMemberPath="Packed" ElementStyle="{StaticResource Number}"/>
          <DataGridTextColumn Header="수정한 날짜" Width="160" Binding="{Binding TimeText}" SortMemberPath="Modified"/>
          <DataGridTextColumn Header="경로" Width="1.6*" Binding="{Binding Parent}" SortMemberPath="Parent" ElementStyle="{StaticResource Cell}"/>
+         <DataGridTextColumn Header="파일 종류" Width="110" Binding="{Binding KindLabel}" SortMemberPath="KindLabel" ElementStyle="{StaticResource TypeCell}" Visibility="Collapsed"/>
         </DataGrid.Columns>
        </DataGrid>
-       <TextBlock Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,34,0,0" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
+       <GridSplitter Name="InfoGrip" Grid.Column="3" Style="{StaticResource PaneGrip}" Visibility="Collapsed" AutomationProperties.Name="상세 정보 너비"/>
+       <DockPanel Grid.Column="4" Name="Inspector" Visibility="Collapsed">
+        <TextBlock Text="상세 정보" Style="{StaticResource PaneHeading}" DockPanel.Dock="Top"/>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+         <StackPanel Margin="13,11,12,8">
+          <DockPanel>
+           <ContentPresenter Name="InfoSymbol" ContentTemplate="{DynamicResource FileSymbol}" Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,7,0"/>
+           <TextBlock Name="ItemTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+          <TextBlock Name="ItemKind" Foreground="{DynamicResource AccentText}" FontSize="13" TextWrapping="Wrap" Margin="0,5,0,10"/>
+          <Border Background="{DynamicResource Rule}" Height="1"/>
+          <StackPanel Name="Properties" Margin="0,3,0,0"/>
+         </StackPanel>
+        </ScrollViewer>
+       </DockPanel>
+       <TextBlock Grid.Column="2" Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,34,0,0" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
       </Grid>
      </Border>
      </DockPanel>

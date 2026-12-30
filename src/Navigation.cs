@@ -18,6 +18,12 @@ namespace Moa {
         readonly Dictionary<string,ArchiveFolder> folders=new Dictionary<string,ArchiveFolder>(StringComparer.Ordinal);
         readonly List<Entry> files=new List<Entry>();
 
+        internal int Depth {get{return depth;}}
+        internal int DirectoryCount {get{return folders.Count;}}
+        internal int FileCount {get{return files.Count;}}
+        internal bool HasChildren {get{return folders.Count>0;}}
+        internal IEnumerable<ArchiveFolder> Children {get{return folders.Values.OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase);}}
+
         ArchiveFolder(ArchiveFolder parent,string name,uint id) {
             Parent=parent;Name=name;anchor=id;
             depth=parent==null?0:parent.depth+1;
@@ -48,10 +54,13 @@ namespace Moa {
                 return String.Join("\\",names);
             }
         }
+        internal Entry AsEntry() {
+            return explicitEntry??new Entry{Relative=Location,Folder=true,ImplicitFolder=true,Id=anchor};
+        }
         internal List<Entry> Rows() {
             var rows=new List<Entry>(folders.Count+files.Count);
-            foreach(var dir in folders.Values.OrderBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase))
-                rows.Add(dir.explicitEntry??new Entry{Relative=dir.Location,Folder=true,ImplicitFolder=true,Id=dir.anchor});
+            foreach(var dir in Children)
+                rows.Add(dir.AsEntry());
             rows.AddRange(files);
             return rows;
         }
@@ -117,13 +126,13 @@ namespace Moa {
             if(e.Key==Key.Back){UpFolder();return true;}
             return e.Key==Key.Enter && table.SelectedItems.Count==1 && OpenRow(table.SelectedItem as Entry);
         }
-        void Navigate(ArchiveFolder folder,Entry reveal=null,bool all=false,string child=null) {
+        void Navigate(ArchiveFolder folder,Entry reveal=null,bool all=false,string child=null,bool focusList=true) {
             currentFolder=folder;flatList=all;
             changingLocation=true;
             try{query.Clear();}finally{changingLocation=false;}
             ShowFolder();
             if(child!=null)reveal=table.Items.Cast<Entry>().FirstOrDefault(x=>x.Folder && x.Name==child);
-            table.Focus();
+            if(focusList)table.Focus();
             if(table.Items.Count>0) {
                 object row=reveal??table.Items[0];
                 table.CurrentCell=new DataGridCellInfo(row,table.Columns[0]);
@@ -145,6 +154,7 @@ namespace Moa {
             Text("ViewLabel").Text=global?"폴더 보기":"전체 목록";
             Btn("ViewMode").ToolTip=global?"보고 있던 폴더로 돌아갑니다.":"압축 파일의 모든 항목을 한 목록에 표시합니다.";
             ShowPath(global);
+            ApplyFileLayout();
             Update();
         }
         void ShowPath(bool global) {

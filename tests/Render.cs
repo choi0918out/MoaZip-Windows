@@ -166,6 +166,10 @@ class Render {
                 RoutedEvent=Control.MouseDoubleClickEvent,Source=row});
             Wait(()=>table.Items.Count==3);
             Save(app,"inside23");
+            using(var files=app.BeginDrop(new[]{find("작업 메모.txt")})) {
+                if(!app.PrepareDrop(files) || File.ReadAllText(files.Data.GetFileDropList()[0])!=File.ReadAllText(report))
+                    throw new Exception("Drag file from nested archive");
+            }
             app.OpenRow(find("작업 메모.txt"));
             Wait(()=>pane.IsVisible || pane.Visibility==Visibility.Visible);
             if(!body.Text.Contains("작업 메모") || !((Button)w.FindName("Selected")).IsEnabled)throw new Exception("Preview text");
@@ -194,6 +198,89 @@ class Render {
             app.Switch(0);
             if(pane.Visibility==Visibility.Visible || body.Text!="")throw new Exception("Home reset");
             Console.WriteLine("Nested browse, preview, zoom, previous/next, outer selection, home PASS");
+        } finally {Directory.Delete(root,true);}
+    }
+    static void CheckLayouts() {
+        var root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","view-"+Guid.NewGuid().ToString("N"))).FullName;
+        try {
+            string path=Path.Combine(root,"여행 기록.zip");
+            using(var zip=new ZipArchive(File.Create(path),ZipArchiveMode.Create,false,Encoding.UTF8)) {
+                foreach(string name in new[]{"사진/바다/등대.jpg","사진/풍경.jpg","일정/첫날.txt","예약 자료/","여행 메모.txt",
+                    "지도.png","체크리스트.csv","경비 정산.xlsx","일정표.pdf","설정.toml"}) {
+                    var entry=zip.CreateEntry(name);
+                    entry.LastWriteTime=new DateTimeOffset(2026,10,9,14,20,0,TimeSpan.FromHours(9));
+                    if(!name.EndsWith("/"))using(var s=entry.Open()){
+                        var bytes=Encoding.UTF8.GetBytes(String.Concat(Enumerable.Repeat("여행 일정과 준비물\n",name.Length*20)));
+                        s.Write(bytes,0,bytes.Length);
+                    }
+                }
+            }
+            var config=Path.Combine(root,"appearance.txt");
+            File.WriteAllText(config,"1,#007C70,1");
+            var theme=Theme.Load(config);
+            if(theme.Mode!=ColorMode.Light || theme.Layout!=0 || theme.SystemIcons)throw new Exception("Legacy theme");
+            theme.Layout=1;theme.SystemIcons=true;theme.Save(config);
+            var app=new App(null,Path.Combine(root,"performance.txt"));
+            var w=app.Window;
+            var table=(DataGrid)w.FindName("List");
+            var tree=(ListBox)w.FindName("FolderTree");
+            var box=(TextBox)w.FindName("Query");
+            var pane=(DockPanel)w.FindName("Inspector");
+            Func<string,Entry> entryByName=name=>table.Items.Cast<Entry>().Single(x=>x.Name==name);
+            Func<string,FolderLine> node=name=>tree.Items.Cast<FolderLine>().Single(x=>x.Item.Name==name);
+            Action<string> click=name=>((Button)w.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            app.Open(path);Wait(()=>table.Items.Count==9);
+            if(tree.Items.Count!=4 || tree.SelectedIndex!=0 || table.Columns[5].Visibility!=Visibility.Visible ||
+                table.Columns[2].DisplayIndex!=1 || !app.appearance.SystemIcons)throw new Exception("Explorer columns");
+            var doc=entryByName("여행 메모.txt");
+            if(doc.NativeIcon==null || entryByName("사진").NativeIcon==null || String.IsNullOrWhiteSpace(doc.KindLabel))throw new Exception("System icons");
+            table.SelectedItem=doc;
+            Save(app,"explorer24");Save(app,"explorer24-small",true);
+            if(table.GridLinesVisibility!=DataGridGridLinesVisibility.None || table.RowHeight!=23 ||
+               doc.SizeInBytes!=doc.Size.ToString("N0") || entryByName("사진").SizeInBytes!="" ||
+               ((ListBoxItem)tree.ItemContainerGenerator.ContainerFromIndex(1)).ActualHeight!=23)
+                throw new Exception("Compact tree and file rows");
+            app.appearance.Density=0;app.appearance.Apply(w);
+            if(table.RowHeight!=20)throw new Exception("Explorer spacing");
+            app.appearance.Density=1;app.appearance.Apply(w);
+            app.appearance.SystemIcons=false;app.appearance.Apply(w);app.ApplyFileLayout();
+            Save(app,"explorer24-moa",true);
+            app.appearance.SystemIcons=true;app.appearance.Apply(w);app.ApplyFileLayout();
+            var panels=(Grid)w.FindName("FilePanes");
+            if(panels.ColumnDefinitions[0].ActualWidth<115 || panels.ColumnDefinitions[4].ActualWidth!=0)throw new Exception("Explorer panes");
+            tree.SelectedItem=node("사진");
+            if(table.Items.Count!=2 || !entryByName("바다").Folder)throw new Exception("Tree selection");
+            app.OpenRow(entryByName("바다"));
+            if(tree.SelectedItem!=node("바다") || entryByName("등대.jpg")==null)throw new Exception("Tree sync");
+            Save(app,"tree24");
+            click("UpFolder");
+            if(tree.SelectedItem!=node("사진"))throw new Exception("Up sync");
+            var toggle=new Button{DataContext=node("사진")};
+            tree.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,toggle));
+            if(tree.Items.Count!=4 || tree.SelectedItem!=node("사진"))throw new Exception("Collapse node");
+            toggle.DataContext=node("사진");
+            tree.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,toggle));
+            if(tree.Items.Count!=5)throw new Exception("Expand node");
+            box.Text="메모";
+            if(table.Items.Count!=1)throw new Exception("Search in explorer");
+            tree.SelectedItem=node("예약 자료");
+            if(box.Text!="" || table.Items.Count!=0)throw new Exception("Clear search in empty folder");
+            click("ArchiveRoot");
+            table.SelectedItem=doc;
+            app.appearance.Layout=2;app.appearance.Mode=ColorMode.Dark;app.appearance.Apply(w);app.ApplyFileLayout();
+            if(table.SelectedItem!=doc || ((TextBlock)w.FindName("ItemTitle")).Text!=doc.Name || pane.Visibility!=Visibility.Visible)
+                throw new Exception("Inspector selection");
+            Save(app,"inspector24");Save(app,"inspector24-small",true);
+            table.SelectedItems.Add(entryByName("지도.png"));
+            if(!((TextBlock)w.FindName("ItemTitle")).Text.Contains("2개"))throw new Exception("Multiple selection");
+            app.appearance.Layout=0;app.appearance.SystemIcons=false;app.appearance.Apply(w);app.ApplyFileLayout();
+            if(table.RowHeight!=38 || table.SelectedItems.Count!=2 || tree.Items.Count!=0 || pane.Visibility!=Visibility.Collapsed ||
+                table.Columns[1].DisplayIndex!=1 || table.Columns[4].DisplayIndex!=4)throw new Exception("Restore original view");
+            app.appearance.Layout=1;app.ApplyFileLayout();
+            app.Switch(2);
+            if(tree.Items.Count!=0 || table.Columns[5].Visibility!=Visibility.Collapsed || table.Columns[2].Visibility!=Visibility.Collapsed)
+                throw new Exception("Compose reset");
+            Console.WriteLine("Explorer, native icons, folder sync, search, inspector, multiple selection, reset PASS");
         } finally {Directory.Delete(root,true);}
     }
     static void CheckTheme() {
@@ -478,7 +565,7 @@ class Render {
             if(((DataGrid)app.Window.FindName("List")).Items.Count!=2) return 2;
             ((TextBox)app.Window.FindName("Query")).Text=".txt";
             if(((DataGrid)app.Window.FindName("List")).Items.Count!=1)return 3;
-            CheckMeter(app);CheckEncodings(app);CheckNavigation(app);CheckPreview(app);return 0;
+            CheckMeter(app);CheckEncodings(app);CheckNavigation(app);CheckPreview(app);CheckLayouts();return 0;
         } catch(Exception e){Console.WriteLine(e);return 1;}
     }
 }
