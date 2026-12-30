@@ -13,6 +13,7 @@ namespace Moa {
     internal sealed class ExplorerAction {
         internal readonly string Id,Title;
         internal readonly bool ArchiveOnly,Primary;
+        internal bool Multiple {get{return Id.StartsWith("each",StringComparison.Ordinal);}}
         ExplorerAction(string id,string title,bool archive=false,bool primary=false) {
             Id=id;Title=title;ArchiveOnly=archive;Primary=primary;
         }
@@ -29,7 +30,11 @@ namespace Moa {
             new ExplorerAction("here","여기에 풀기",true,true),
             new ExplorerAction("folder","파일명으로 새 폴더에 풀기",true,true),
             new ExplorerAction("extract","위치 선택해서 풀기…",true),
-            new ExplorerAction("test","무결성 검사",true)
+            new ExplorerAction("test","무결성 검사",true),
+            // Append to preserve the registry key numbers used by older versions.
+            new ExplorerAction("eachzip","각각 ZIP으로 압축",false,true),
+            new ExplorerAction("each7z","각각 7Z로 압축",false,true),
+            new ExplorerAction("eachfolder","각각 파일명 폴더에 풀기",true,true)
         };
         internal static string Destination(string source,string format,string folderOverride=null) {
             bool folder=Directory.Exists(source);
@@ -59,16 +64,23 @@ namespace Moa {
         internal HashSet<string> Selected=new HashSet<string>(ExplorerAction.All.Select(a=>a.Id));
     }
 
-    // Only ZIP/7Z can opt into a dynamic title. All other verbs remain static.
+    // Multi-selection must reach one process as a whole, even with static single-item labels.
     internal sealed class ExplorerMenu {
         const string Owner="MoaZip.Explorer.1";
         const string Files=@"*\shell\MoaZip.";
         const string Folders=@"Directory\shell\MoaZip.";
+        const string Multiple=@"AllFilesystemObjects\shell\MoaZip.";
         const string ClassPath=@"Software\Classes\";
         internal static readonly Dictionary<string,string> Handlers=new Dictionary<string,string>{
             {"zip","{C7E8CE16-893E-4E40-A94F-BBF7598F0551}"},
-            {"7z","{9EC4F63A-6D4E-4686-8F76-0EA6CDDF01CF}"}
+            {"7z","{9EC4F63A-6D4E-4686-8F76-0EA6CDDF01CF}"},
+            {"eachzip","{9E284CBA-73DE-48CD-BB58-A5088B6A8217}"},
+            {"each7z","{C4EF53A8-EB27-4A56-9C59-91D7C682A47C}"},
+            {"eachfolder","{9292B3F5-E994-4382-90E7-DDE592989265}"}
         };
+        static bool UseHandler(ExplorerOptions options,string id) {
+            return options.Enabled && options.Selected.Contains(id) && (options.ShowNames || id.StartsWith("each",StringComparison.Ordinal));
+        }
         string MenuLibrary {get{return Path.Combine(Path.GetDirectoryName(exe),"MoaZipMenu.dll");}}
         readonly RegistryKey user;
         readonly string exe;
@@ -87,6 +99,7 @@ namespace Moa {
         }
         static IEnumerable<string> Keys() {
             foreach(var a in ExplorerAction.All) {
+                if(a.Multiple){yield return Multiple+Verb(a.Id);continue;}
                 yield return Files+Verb(a.Id);
                 if(!a.ArchiveOnly)yield return Folders+Verb(a.Id);
             }
@@ -121,15 +134,22 @@ namespace Moa {
         void Command(RegistryKey key,ExplorerAction a,ExplorerOptions options) {
             Describe(key,a.Title);
             string handler;
-            if(options.ShowNames && Handlers.TryGetValue(a.Id,out handler))
+            if(UseHandler(options,a.Id) && Handlers.TryGetValue(a.Id,out handler))
                 key.SetValue("ExplorerCommandHandler",handler);
+            if(a.Multiple) {
+                key.SetValue("MultiSelectModel","Player");
+                return;
+            }
             using(var command=key.CreateSubKey("command"))
                 command.SetValue("","\""+exe+"\" --explorer "+a.Id+" \"%1\"");
         }
         void Write(string prefix,bool archive,ExplorerOptions options) {
-            var actions=ExplorerAction.All.Where(a=>a.ArchiveOnly==archive && options.Selected.Contains(a.Id));
-            foreach(var group in actions.GroupBy(a=>options.Layout==MenuLayout.Group ||
-                (options.Layout==MenuLayout.Primary && !a.Primary)?(archive?"unpack":"pack"):a.Id)) {
+            // Keep multi-item verbs outside static submenus, which can expose single-item
+            // commands for a whole selection and skip the individual visibility checks.
+            var actions=ExplorerAction.All.Where(a=>options.Selected.Contains(a.Id) &&
+                (prefix==Multiple?a.Multiple:!a.Multiple && a.ArchiveOnly==archive));
+            foreach(var group in actions.GroupBy(a=>!a.Multiple && (options.Layout==MenuLayout.Group ||
+                (options.Layout==MenuLayout.Primary && !a.Primary))?(archive?"unpack":"pack"):a.Id)) {
                 using(var key=user.CreateSubKey(ClassPath+prefix+Verb(group.Key))) {
                     key.SetValue("MoaZipOwner",Owner);
                     key.SetValue("MoaZipPath",exe);
@@ -151,7 +171,7 @@ namespace Moa {
         void UpdateHandlers(ExplorerOptions options) {
             foreach(var pair in Handlers) {
                 string path=ClassKey(pair.Value);
-                bool keep=options.Enabled && options.ShowNames && options.Selected.Contains(pair.Key);
+                bool keep=UseHandler(options,pair.Key);
                 using(var current=user.OpenSubKey(path)) {
                     if(current!=null)CheckOwner(current);
                     else if(!keep)continue;
@@ -179,7 +199,7 @@ namespace Moa {
                 user.DeleteSubKeyTree(ClassPath+name,false);
             }
             if(!options.Enabled)return;
-            Write(Files,false,options);Write(Folders,false,options);Write(Files,true,options);
+            Write(Files,false,options);Write(Folders,false,options);Write(Files,true,options);Write(Multiple,false,options);
         }
         internal void Apply(ExplorerOptions options) {
             if(options.Enabled && !ExplorerAction.All.Any(a=>options.Selected.Contains(a.Id)))
@@ -187,8 +207,8 @@ namespace Moa {
             var before=Read();
             foreach(string id in Handlers.Values)
                 using(var cls=user.OpenSubKey(ClassKey(id)))if(cls!=null)CheckOwner(cls);
-            if(options.Enabled && options.ShowNames && Handlers.Keys.Any(options.Selected.Contains) && !File.Exists(MenuLibrary))
-                throw new IOException("MoaZipMenu.dll을 찾을 수 없습니다. 배포 폴더를 확인하거나 결과 파일명 표시를 끄세요.");
+            if(Handlers.Keys.Any(id=>UseHandler(options,id)) && !File.Exists(MenuLibrary))
+                throw new IOException("MoaZipMenu.dll을 찾을 수 없습니다. 배포 폴더에서 프로그램과 함께 압축을 풀어 주세요.");
             try { Replace(options); }
             catch(Exception error) {
                 try {new ExplorerMenu(user,before.Executable??exe).Replace(before);}
@@ -220,11 +240,42 @@ namespace Moa {
                 CompletedExtraction(result,plan,defaults.OpenAfter(true),false);
             },current.FileName,needs,null,current.InnerName);
         }
+        [DllImport("kernel32.dll",SetLastError=true)]
+        static extern IntPtr MapViewOfFile(IntPtr mapping,uint access,uint high,uint low,UIntPtr size);
+        [DllImport("kernel32.dll")]
+        static extern bool UnmapViewOfFile(IntPtr address);
+        [DllImport("kernel32.dll")]
+        static extern bool CloseHandle(IntPtr handle);
+        static string[] ReadSelection(string[] args) {
+            long handle;
+            int size;
+            if(args.Length!=5 || args[2]!="--selection" || !long.TryParse(args[3],out handle) || handle<=0 ||
+                !int.TryParse(args[4],out size) || size<4 || size>32*1024*1024 || size%2!=0)
+                throw new IOException("탐색기에서 처리할 항목을 여러 개 선택해 주세요.");
+            var mapping=new IntPtr(handle);
+            var view=MapViewOfFile(mapping,4,0,0,(UIntPtr)size);
+            if(view==IntPtr.Zero)throw new IOException("선택 목록을 읽을 수 없습니다. 다시 선택해 주세요.");
+            try {
+                string paths=Marshal.PtrToStringUni(view,size/2);
+                if(paths[paths.Length-1]!='\0')throw new IOException("선택 목록이 올바르지 않습니다.");
+                var files=paths.Substring(0,paths.Length-1).Split('\0');
+                if(files.Length<2 || files.Any(p=>!Path.IsPathRooted(p) || Path.GetFullPath(p)!=p))
+                    throw new IOException("선택한 경로를 확인해 주세요.");
+                return files;
+            } finally {UnmapViewOfFile(view);CloseHandle(mapping);}
+        }
         internal async void Start(string[] args) {
             if(args.Length==0 || args[0]!="--explorer"){Receive(args);return;}
             try {
-                var action=args.Length==3?ExplorerAction.All.FirstOrDefault(a=>a.Id==args[1]):null;
+                var action=args.Length>=3?ExplorerAction.All.FirstOrDefault(a=>a.Id==args[1]):null;
                 if(action==null)throw new IOException("탐색기에서 항목 하나를 선택해 주세요.");
+                if(action.Multiple) {
+                    var files=ReadSelection(args);
+                    await RunSeparate(action.Id,files);
+                    if(!closing && queue.Count>0 && queue.All(r=>r.State==BatchState.Done))Window.Close();
+                    return;
+                }
+                if(args.Length!=3)throw new IOException("항목 하나를 선택해 주세요.");
                 string path=Path.GetFullPath(args[2]).TrimEnd('\\');
                 if(!File.Exists(path) && !Directory.Exists(path))throw new IOException("선택한 파일이나 폴더를 찾을 수 없습니다.");
                 if(action.ArchiveOnly) {

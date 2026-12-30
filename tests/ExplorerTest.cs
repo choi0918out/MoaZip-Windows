@@ -92,7 +92,7 @@ class ExplorerTest {
         SHParseDisplayName(path,IntPtr.Zero,out item,0,IntPtr.Zero);
         try {
             SHCreateShellItemArrayFromIDLists(1,new[]{item},out items);
-            foreach(var pair in ExplorerMenu.Handlers) {
+            foreach(var pair in ExplorerMenu.Handlers.Where(x=>!x.Key.StartsWith("each"))) {
                 var handler=(ICommand)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid(pair.Value)));
                 try {
                     string title;
@@ -109,6 +109,28 @@ class ExplorerTest {
         } finally {
             if(items!=IntPtr.Zero)Marshal.Release(items);
             Marshal.FreeCoTaskMem(item);
+        }
+    }
+    static void CheckMultiple(params string[] files) {
+        var ids=new IntPtr[files.Length];
+        IntPtr items=IntPtr.Zero;
+        try {
+            for(int i=0;i<ids.Length;i++)SHParseDisplayName(files[i],IntPtr.Zero,out ids[i],0,IntPtr.Zero);
+            SHCreateShellItemArrayFromIDLists((uint)ids.Length,ids,out items);
+            foreach(var action in ExplorerAction.All.Where(a=>a.Multiple)) {
+                var handler=(ICommand)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid(ExplorerMenu.Handlers[action.Id])));
+                try {
+                    string title;uint state;
+                    handler.GetTitle(items,out title);
+                    Check(title==action.Title,"Multi title");
+                    handler.GetState(items,0,out state);
+                    bool visible=ids.Length>1 && action.ArchiveOnly==files.All(Archive.Known);
+                    Check(state==(visible?0:2),"Multi selection visibility "+action.Id+" "+files[0]);
+                } finally {Marshal.ReleaseComObject(handler);}
+            }
+        } finally {
+            if(items!=IntPtr.Zero)Marshal.Release(items);
+            foreach(IntPtr id in ids)Marshal.FreeCoTaskMem(id);
         }
     }
     static void CheckAssociations(RegistryKey key) {
@@ -171,6 +193,7 @@ class ExplorerTest {
                 var opts=menu.Read();
                 Check(!opts.Enabled,"Initial");
                 opts.Enabled=true;opts.ShowNames=false;
+                opts.Selected.RemoveWhere(id=>id.StartsWith("each"));
                 string zip=Path.Combine(root,"문서.ZIP"),txt=Path.Combine(root,"노트 & 1.txt"),split=Path.Combine(root,"분할.7z.001");
                 foreach(var f in new[]{zip,txt,split})File.WriteAllText(f,"data");
                 foreach(MenuLayout layout in Enum.GetValues(typeof(MenuLayout))) {
@@ -183,7 +206,7 @@ class ExplorerTest {
                             var labels=Read(f==root?dirs:files,f);
                             foreach(var a in ExplorerAction.All) {
                                 string prefix=layout==MenuLayout.Group?"모아집/":layout==MenuLayout.Primary && !a.Primary?"모아집 더 보기/":"";
-                                Check(labels.Contains(prefix+a.Title)==(a.ArchiveOnly==(f==zip || f==split)),"Unexpected menu: "+a.Id);
+                                Check(labels.Contains(prefix+a.Title)==(!a.Multiple && a.ArchiveOnly==(f==zip || f==split)),"Unexpected menu: "+a.Id);
                             }
                         }
                     }
@@ -211,7 +234,7 @@ class ExplorerTest {
                     opts.Layout=layout;
                     menu.Apply(opts);
                     Check(menu.Read().ShowNames,"Show names");
-                    foreach(var pair in ExplorerMenu.Handlers) {
+                    foreach(var pair in ExplorerMenu.Handlers.Where(x=>!x.Key.StartsWith("each"))) {
                         string cls=@"Software\Classes\CLSID\"+pair.Value;
                         using(var server=key.OpenSubKey(cls+@"\InprocServer32"))
                             Check((string)server.GetValue("")==Path.Combine(Path.GetDirectoryName(exe),"MoaZipMenu.dll") &&
@@ -229,6 +252,18 @@ class ExplorerTest {
                 foreach(string id in ExplorerMenu.Handlers.Values)
                     Check(key.OpenSubKey(@"Software\Classes\CLSID\"+id)==null,"Remove handler");
                 Check(!menu.Read().ShowNames,"Static mode");
+                CheckMultiple(one);CheckMultiple(one,txt);CheckMultiple(zip,split);CheckMultiple(zip,txt);
+                opts.Selected.Clear();
+                foreach(var action in ExplorerAction.All.Where(a=>a.Multiple))opts.Selected.Add(action.Id);
+                opts.Layout=MenuLayout.Primary;
+                menu.Apply(opts);
+                foreach(string part in new[]{@"AllFilesystemObjects\shell\MoaZip.14.eachzip",@"AllFilesystemObjects\shell\MoaZip.15.each7z",@"AllFilesystemObjects\shell\MoaZip.16.eachfolder"}) {
+                    using(var verb=key.OpenSubKey(@"Software\Classes\"+part)) {
+                        Check((string)verb.GetValue("MultiSelectModel")=="Player" && verb.OpenSubKey("command")==null &&
+                            (string)verb.GetValue("ExplorerCommandHandler")==ExplorerMenu.Handlers[part.Split('.').Last()],"Multi verb");
+                    }
+                }
+                Console.WriteLine("Multi-item names, selection, registration and static opt-out PASS");
                 opts.ShowNames=true;menu.Apply(opts);
                 Console.WriteLine("ZIP and 7Z titles, dotted folder, extensionless file, Unicode, escaping, layout, opt-out PASS");
                 using(var test=key.CreateSubKey(@"Software\Classes\*\shell\MoaZip.other"))test.SetValue("untouched","true");
@@ -236,6 +271,8 @@ class ExplorerTest {
                 Check(!menu.Read().Enabled,"Disabled");
                 foreach(string id in ExplorerMenu.Handlers.Values)
                     Check(key.OpenSubKey(@"Software\Classes\CLSID\"+id)==null,"Disable handler");
+                using(var multi=key.OpenSubKey(@"Software\Classes\AllFilesystemObjects\shell"))
+                    Check(multi==null || multi.SubKeyCount==0,"Remove multiple verbs");
                 using(var other=key.OpenSubKey(@"Software\Classes\*\shell"))
                     Check(other.GetSubKeyNames().Single()=="MoaZip.other","Other keys");
                 using(var foreign=key.CreateSubKey(@"Software\Classes\*\shell\MoaZip.02.zip"))foreign.SetValue("foreign",1);

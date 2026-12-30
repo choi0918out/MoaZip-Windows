@@ -379,7 +379,7 @@
        <TextBlock Text="압축 파일 하나는 바로 열고, 여러 개는 일괄 풀기 목록에 담습니다." Foreground="{DynamicResource Muted}" FontSize="15" HorizontalAlignment="Center" Margin="0,9,0,26"/>
        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
         <Button Name="StartOpen" Style="{StaticResource Primary}" Height="48" Width="182" FontSize="16" ToolTip="Ctrl+O"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8E5;"/><TextBlock Text="압축 파일 열기"/></StackPanel></Button>
-        <Button Name="StartBatch" Height="48" Width="146" Margin="12,0,0,0" FontSize="16" ToolTip="여러 압축 파일 풀기 · 검사  Ctrl+B"><StackPanel Orientation="Horizontal"><Path Stroke="{DynamicResource Text}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,1,9,0" VerticalAlignment="Center" Data="M1 3 H7 L9 5 H17 V16 H1 Z M9 7 V13 M6 10 L9 13 L12 10"/><TextBlock Text="일괄 풀기"/></StackPanel></Button>
+        <Button Name="StartBatch" Height="48" Width="146" Margin="12,0,0,0" FontSize="16" ToolTip="각각 압축 · 풀기 · 검사  Ctrl+B"><StackPanel Orientation="Horizontal"><Path Stroke="{DynamicResource Text}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,1,9,0" VerticalAlignment="Center" Data="M1 3 H7 L9 5 H17 V16 H1 Z M9 7 V13 M6 10 L9 13 L12 10"/><TextBlock Text="일괄 작업"/></StackPanel></Button>
         <Button Name="StartNew" Height="48" Width="158" Margin="12,0,0,0" FontSize="16" ToolTip="Ctrl+N"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE710;"/><TextBlock Text="새로 압축"/></StackPanel></Button>
        </StackPanel>
       </StackPanel>
@@ -389,11 +389,12 @@
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <DockPanel Margin="0,0,0,14">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-       <Button Name="BatchAdd"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE710;"/><TextBlock Text="압축 파일 추가"/></StackPanel></Button>
+       <Button Name="BatchAdd"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE710;"/><TextBlock Name="BatchAddText" Text="압축 파일 추가"/></StackPanel></Button>
+       <Button Name="BatchAddFolder" Content="폴더 추가" Margin="8,0,0,0" Visibility="Collapsed"/>
        <Button Name="BatchRemove" Content="목록에서 빼기" Margin="8,0,0,0" ToolTip="Delete"/>
        <Button Name="BatchClear" Content="목록 비우기" Margin="8,0,0,0"/>
       </StackPanel>
-      <TextBlock Text="일괄 풀기" FontSize="21" FontWeight="Bold" VerticalAlignment="Center"/>
+      <TextBlock Name="BatchTitle" Text="일괄 풀기" FontSize="21" FontWeight="Bold" VerticalAlignment="Center"/>
      </DockPanel>
      <Border Grid.Row="1" Background="{DynamicResource Soft}" CornerRadius="8" Padding="14,10" Margin="0,0,0,12">
       <TextBlock Name="BatchTip" Foreground="{DynamicResource AccentText}" TextTrimming="CharacterEllipsis"/>
@@ -441,6 +442,7 @@
        <ComboBox Name="BatchMode" SelectedIndex="0">
         <ComboBoxItem>각각 새 폴더에 풀기</ComboBoxItem><ComboBoxItem>각각 알아서 풀기</ComboBoxItem>
         <ComboBoxItem>한곳에 모아 풀기</ComboBoxItem><ComboBoxItem>무결성 검사만 하기</ComboBoxItem>
+        <ComboBoxItem>각각 ZIP으로 압축</ComboBoxItem><ComboBoxItem>각각 7Z로 압축</ComboBoxItem>
        </ComboBox>
       </StackPanel>
       <StackPanel Name="BatchLocation" Grid.Column="1" Margin="14,0">

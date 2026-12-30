@@ -16,13 +16,13 @@ namespace Moa {
                 IsChecked=options.Enabled,FontSize=15,FontWeight=FontWeights.SemiBold,VerticalContentAlignment=VerticalAlignment.Center};
             p.body.Children.Add(new Border{Child=enabled,Padding=new Thickness(14,13,14,13),Margin=new Thickness(0,12,0,0),
                 CornerRadius=new CornerRadius(8),Background=p.Tone("Soft")});
-            p.Note("파일이나 폴더 하나를 선택했을 때 표시됩니다.\nWindows 11에서는 우클릭 후 ‘더 많은 옵션 표시’를 누르세요.");
+            p.Note("여러 항목을 선택하면 ‘각각’ 메뉴가 바로 표시됩니다.\nWindows 11에서는 우클릭 후 ‘더 많은 옵션 표시’를 누르세요.");
             var panel=new StackPanel{Margin=new Thickness(0,10,0,0)};
             p.body.Children.Add(panel);
             var layout=new ComboBox{Name="Layout",ItemsSource=new[]{
                 "주요 기능은 바로 표시하고 나머지는 ‘더 보기’로 묶기",
                 "선택한 기능 모두 바로 표시",
-                "모두 ‘모아집’ 하위 메뉴로 묶기"},SelectedIndex=(int)options.Layout};
+                "단일 선택 메뉴를 ‘모아집’ 아래로 묶기"},SelectedIndex=(int)options.Layout};
             panel.Children.Add(layout);
             var showNames=new CheckBox{Name="ShowNames",Content="ZIP·7Z 메뉴에 파일명 표시  ( ‘1.zip’으로 압축 )",
                 IsChecked=options.ShowNames,Margin=new Thickness(0,13,0,0),VerticalContentAlignment=VerticalAlignment.Center,
@@ -47,6 +47,9 @@ namespace Moa {
                     column.Children.Add(box);
                 }
             }
+            controls["eachzip"].ToolTip="파일이나 폴더를 여러 개 선택하면 항목마다 ZIP 파일을 만듭니다.";
+            controls["each7z"].ToolTip="파일이나 폴더를 여러 개 선택하면 항목마다 7Z 파일을 만듭니다.";
+            controls["eachfolder"].ToolTip="압축 파일마다 새 폴더를 만들고, 이름이 겹치면 번호를 붙입니다.";
             controls["smart"].ToolTip="맨 위에 항목이 여러 개일 때만 새 폴더를 만듭니다.";
             controls["here"].ToolTip="현재 위치에 풉니다. 이름이 겹치면 번호를 붙입니다.";
             Action refresh=delegate {

@@ -408,6 +408,35 @@ class Render {
             app.Switch(2);app.Receive(files);
             if(app.queue.Count!=0 || ((DataGrid)w.FindName("List")).Items.Count!=5)throw new Exception("Compose archives");
             app.Switch(0);
+            string sample=Directory.CreateDirectory(Path.Combine(root,"작업")).FullName;
+            var text=Path.Combine(sample,"1.txt");
+            var image=Path.Combine(sample,"1.png");
+            var folder=Directory.CreateDirectory(Path.Combine(sample,"여행.2026")).FullName;
+            File.WriteAllText(text,"memo");
+            File.WriteAllText(image,"image");
+            File.WriteAllText(Path.Combine(folder,"계획.txt"),"folder");
+            foreach(string ext in new[]{"zip","7z"}) {
+                string dest=Path.Combine(sample,"1."+ext);
+                File.WriteAllText(dest,"original");
+                job=app.RunSeparate("each"+ext,new[]{text,image,folder});
+                Wait(()=>job.IsCompleted);job.GetAwaiter().GetResult();
+                if(app.queue.Count!=3 || app.queue.Any(x=>x.State!=BatchState.Done) || File.ReadAllText(dest)!="original")
+                    throw new Exception("Individual pack "+ext);
+                string a=Path.Combine(sample,"1 (2)."+ext),b=Path.Combine(sample,"1 (3)."+ext);
+                if(Archive.Open(a,new Job()).Items.Single().Name!="1.txt" || Archive.Open(b,new Job()).Items.Single().Name!="1.png" ||
+                   !Archive.Open(Path.Combine(sample,"여행.2026."+ext),new Job()).Items.Any(x=>x.Name=="계획.txt"))
+                    throw new Exception("Separate output names");
+                Save(app,"pack29",true);
+                Directory.CreateDirectory(Path.Combine(sample,"1 (2)"));
+                job=app.RunSeparate("eachfolder",new[]{a,b});
+                Wait(()=>job.IsCompleted);job.GetAwaiter().GetResult();
+                if(app.queue.Any(x=>x.State!=BatchState.Done) ||
+                   File.ReadAllText(Path.Combine(app.queue[0].Detail,"1.txt"))!="memo" ||
+                   File.ReadAllText(Path.Combine(app.queue[1].Detail,"1.png"))!="image" ||
+                   !Path.GetFileName(app.queue[0].Detail).StartsWith("1 (2) ("))throw new Exception("Separate folder extract: "+String.Join("; ",app.queue.Select(r=>r.State+" "+r.Detail)));
+                app.Switch(0);
+            }
+            Console.WriteLine("Separate ZIP, 7Z, files and dotted folder, name collisions, separate extraction PASS");
             Console.WriteLine("Batch modes, damaged archive, retry, cancellation, icons and compose PASS");
         }finally {Directory.Delete(root,true);}
     }

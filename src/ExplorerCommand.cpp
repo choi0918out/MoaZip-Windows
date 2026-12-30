@@ -9,6 +9,7 @@
 #include <new>
 #include <string>
 #include <memory>
+#include <vector>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -16,6 +17,9 @@ namespace {
 using Microsoft::WRL::ComPtr;
 struct __declspec(uuid("C7E8CE16-893E-4E40-A94F-BBF7598F0551")) Zip;
 struct __declspec(uuid("9EC4F63A-6D4E-4686-8F76-0EA6CDDF01CF")) Seven;
+struct __declspec(uuid("9E284CBA-73DE-48CD-BB58-A5088B6A8217")) EachZip;
+struct __declspec(uuid("C4EF53A8-EB27-4A56-9C59-91D7C682A47C")) EachSeven;
+struct __declspec(uuid("9292B3F5-E994-4382-90E7-DDE592989265")) EachFolder;
 LONG objects = 0;
 
 template<class Derived, class Interface>
@@ -42,26 +46,24 @@ public:
 };
 
 template<class T>
-HRESULT make(bool zip, REFIID iid, void** result) {
+HRESULT make(REFCLSID cls, REFIID iid, void** result) {
     if (!result) return E_POINTER;
     *result = nullptr;
-    T* object = new(std::nothrow) T(zip);
+    T* object = new(std::nothrow) T(cls);
     if (!object) return E_OUTOFMEMORY;
     HRESULT hr = object->QueryInterface(iid, result);
     object->Release();
     return hr;
 }
 
-HRESULT selection(IShellItemArray* items, std::wstring& path, bool& folder) {
-    DWORD count = 0;
-    if (!items || FAILED(items->GetCount(&count)) || count != 1) return E_INVALIDARG;
+HRESULT selection(IShellItemArray* items, DWORD index, std::wstring& path, bool& folder) {
     ComPtr<IShellItem> item;
-    HRESULT hr = items->GetItemAt(0, &item);
+    HRESULT hr = items->GetItemAt(index, &item);
     if (FAILED(hr)) return hr;
     SFGAOF flags = 0;
-    hr = item->GetAttributes(SFGAO_FOLDER | SFGAO_FILESYSTEM, &flags);
+    hr = item->GetAttributes(SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_STREAM, &flags);
     if (FAILED(hr) || !(flags & SFGAO_FILESYSTEM)) return E_INVALIDARG;
-    folder = (flags & SFGAO_FOLDER) != 0;
+    folder = (flags & SFGAO_FOLDER) != 0 && !(flags & SFGAO_STREAM);
     PWSTR raw = nullptr;
     hr = item->GetDisplayName(SIGDN_FILESYSPATH, &raw);
     std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> memory(raw, CoTaskMemFree);
@@ -71,16 +73,85 @@ HRESULT selection(IShellItemArray* items, std::wstring& path, bool& folder) {
     return S_OK;
 }
 
+// Explorer can ignore AppliesTo on a multiple selection. Only offer extraction
+// when every selected name is supported. Use shell metadata, never open a file.
+bool archiveName(const std::wstring& path) {
+    static const wchar_t* const extensions[] = {
+        L".zip", L".zst", L".zstd", L".tzst", L".lz4", L".7z", L".7z.001", L".rar", L".tar",
+        L".gz", L".tgz", L".bz2", L".xz", L".cab", L".iso", L".jar", L".zipx", L".apk", L".epub"
+    };
+    for (auto suffix : extensions) {
+        const auto length = wcslen(suffix);
+        if (path.size() >= length && _wcsicmp(path.c_str()+path.size()-length, suffix) == 0) return true;
+    }
+    return false;
+}
+
+// Pass a UTF-16 list through a single inherited, unnamed mapping. Long selections
+// never need a temporary path list or multiple launches to fit a command line.
+struct SelectionMapping {
+    HANDLE handle = nullptr;
+    std::vector<BYTE> storage;
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes = nullptr;
+    ~SelectionMapping() {
+        if (attributes) DeleteProcThreadAttributeList(attributes);
+        if (handle) CloseHandle(handle);
+    }
+    HRESULT prepare(IShellItemArray* items, DWORD count, STARTUPINFOEXW& startup, std::wstring& args) {
+        std::wstring data, path;
+        for (DWORD i = 0; i < count; ++i) {
+            bool folder;
+            HRESULT hr = selection(items, i, path, folder);
+            if (FAILED(hr)) return hr;
+            if (data.size() + path.size() + 1 > 16 * 1024 * 1024) return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+            data += path;
+            data += L'\0';
+        }
+        const DWORD bytes = static_cast<DWORD>(data.size() * sizeof(wchar_t));
+        SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        handle = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, bytes, nullptr);
+        if (!handle) return HRESULT_FROM_WIN32(GetLastError());
+        void* view = MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, bytes);
+        if (!view) return HRESULT_FROM_WIN32(GetLastError());
+        memcpy(view, data.data(), bytes);
+        UnmapViewOfFile(view);
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        if (!size) return E_FAIL;
+        storage.resize(size);
+        auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (!InitializeProcThreadAttributeList(list, 1, 0, &size)) return HRESULT_FROM_WIN32(GetLastError());
+        attributes = list;
+        if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handle, sizeof(handle),
+                                       nullptr, nullptr)) return HRESULT_FROM_WIN32(GetLastError());
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.lpAttributeList = list;
+        args += L" --selection " + std::to_wstring(reinterpret_cast<ULONG_PTR>(handle)) + L" " + std::to_wstring(bytes);
+        return S_OK;
+    }
+};
+
 class Command final : public ComObject<Command, IExplorerCommand> {
-    const bool zip;
+    const CLSID cls;
 public:
-    explicit Command(bool isZip) : zip(isZip) {}
+    explicit Command(REFCLSID id) : cls(id) {}
+    bool multiple() const { return cls != __uuidof(Zip) && cls != __uuidof(Seven); }
+    bool validCount(IShellItemArray* items, DWORD& count) const {
+        return items && SUCCEEDED(items->GetCount(&count)) && (multiple() ? count > 1 : count == 1);
+    }
     HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray* items, PWSTR* title) override try {
         if (!title) return E_POINTER;
         *title = nullptr;
+        if (multiple()) {
+            const wchar_t* name = cls == __uuidof(EachZip) ? L"각각 ZIP으로 압축" :
+                                  cls == __uuidof(EachSeven) ? L"각각 7Z로 압축" : L"각각 파일명 폴더에 풀기";
+            return SHStrDupW(name, title);
+        }
+        DWORD count = 0;
+        if (!validCount(items, count)) return E_INVALIDARG;
         std::wstring path;
         bool folder;
-        HRESULT hr = selection(items, path, folder);
+        HRESULT hr = selection(items, 0, path, folder);
         if (FAILED(hr)) return hr;
         auto stem = path.substr(path.find_last_of(L'\\') + 1);
         const auto dot = stem.find_last_of(L'.');
@@ -91,7 +162,7 @@ public:
             if (c == L'&') label += L'&';
             label += c;
         }
-        label += zip ? L".zip’으로 압축" : L".7z’로 압축";
+        label += cls == __uuidof(Zip) ? L".zip’으로 압축" : L".7z’로 압축";
         return SHStrDupW(label.c_str(), title);
     } catch (...) { return E_OUTOFMEMORY; }
 
@@ -104,20 +175,30 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* id) override {
         if (!id) return E_POINTER;
-        *id = zip ? __uuidof(Zip) : __uuidof(Seven);
+        *id = cls;
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* state) override {
+    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* state) override try {
         if (!state) return E_POINTER;
+        *state = ECS_HIDDEN;
         DWORD count = 0;
-        *state = items && SUCCEEDED(items->GetCount(&count)) && count == 1 ? ECS_ENABLED : ECS_HIDDEN;
+        if (!validCount(items, count)) return S_OK;
+        if (multiple()) {
+            bool archives = true;
+            std::wstring path;
+            for (DWORD i = 0; i < count; ++i) {
+                bool folder;
+                if (FAILED(selection(items, i, path, folder))) return S_OK;
+                if (folder || !archiveName(path)) { archives = false; break; }
+            }
+            if (archives != (cls == __uuidof(EachFolder))) return S_OK;
+        }
+        *state = ECS_ENABLED;
         return S_OK;
-    }
+    } catch (...) { return E_OUTOFMEMORY; }
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* items, IBindCtx*) override try {
-        std::wstring source;
-        bool folder;
-        HRESULT hr = selection(items, source, folder);
-        if (FAILED(hr)) return hr;
+        DWORD count = 0;
+        if (!validCount(items, count)) return E_INVALIDARG;
         std::wstring exe(32768, L'\0');
         DWORD n = GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase), exe.data(), static_cast<DWORD>(exe.size()));
         if (!n || n >= exe.size()) return E_FAIL;
@@ -127,12 +208,26 @@ public:
         exe.resize(separator + 1);
         const auto directory = exe;
         exe += L"MoaZip.exe";
-        std::wstring args = L"\"" + exe + L"\" --explorer " + (zip ? L"zip" : L"7z") + L" \"" + source + L"\"";
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
+        std::wstring args = L"\"" + exe + L"\" --explorer ";
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = sizeof(STARTUPINFOW);
+        SelectionMapping mapping;
+        if (multiple()) {
+            args += cls == __uuidof(EachZip) ? L"eachzip" : cls == __uuidof(EachSeven) ? L"each7z" : L"eachfolder";
+            HRESULT hr = mapping.prepare(items, count, startup, args);
+            if (FAILED(hr)) return hr;
+        } else {
+            std::wstring source;
+            bool folder;
+            HRESULT hr = selection(items, 0, source, folder);
+            if (FAILED(hr)) return hr;
+            args += cls == __uuidof(Zip) ? L"zip" : L"7z";
+            args += L" \"" + source + L"\"";
+        }
         PROCESS_INFORMATION process{};
-        if (!CreateProcessW(exe.c_str(), args.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                            directory.c_str(), &startup, &process)) return HRESULT_FROM_WIN32(GetLastError());
+        if (!CreateProcessW(exe.c_str(), args.data(), nullptr, nullptr, multiple(),
+                            multiple() ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr,
+                            directory.c_str(), &startup.StartupInfo, &process)) return HRESULT_FROM_WIN32(GetLastError());
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
         return S_OK;
@@ -150,12 +245,12 @@ public:
 };
 
 class Factory final : public ComObject<Factory, IClassFactory> {
-    const bool zip;
+    const CLSID cls;
 public:
-    explicit Factory(bool isZip) : zip(isZip) {}
+    explicit Factory(REFCLSID id) : cls(id) {}
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID iid, void** result) override {
         if (outer) return CLASS_E_NOAGGREGATION;
-        return make<Command>(zip, iid, result);
+        return make<Command>(cls, iid, result);
     }
     HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override {
         if (lock) InterlockedIncrement(&objects);
@@ -169,6 +264,7 @@ STDAPI DllCanUnloadNow() {
     return InterlockedCompareExchange(&objects, 0, 0) == 0 ? S_OK : S_FALSE;
 }
 STDAPI DllGetClassObject(REFCLSID cls, REFIID iid, void** result) {
-    if (cls != __uuidof(Zip) && cls != __uuidof(Seven)) return CLASS_E_CLASSNOTAVAILABLE;
-    return make<Factory>(cls == __uuidof(Zip), iid, result);
+    if (cls != __uuidof(Zip) && cls != __uuidof(Seven) && cls != __uuidof(EachZip) &&
+        cls != __uuidof(EachSeven) && cls != __uuidof(EachFolder)) return CLASS_E_CLASSNOTAVAILABLE;
+    return make<Factory>(cls, iid, result);
 }

@@ -219,7 +219,10 @@ class Interaction {
                 combo.SelectedIndex=2;combo.SelectedIndex=0;
                 var names=options.Children.OfType<CheckBox>().Single();
                 names.IsChecked=true;
-                Picture(b,"explorer28");
+                var actions=(Grid)((ScrollViewer)options.Children.OfType<Border>().Single().Child).Content;
+                foreach(var box in actions.Children.OfType<StackPanel>().SelectMany(c=>c.Children.OfType<CheckBox>()))
+                    if(((string)box.Tag).StartsWith("each"))box.IsChecked=true;
+                Picture(b,"explorer29");
                 if(!options.IsEnabled)throw new Exception("Menu options");
             },true);
             Click((Button)w.FindName("Explorer"));
