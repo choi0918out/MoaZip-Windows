@@ -109,6 +109,15 @@ class QuickTest {
         Console.WriteLine("Memory preview, inner ZIP, 7Z, TAR, AES, empty, CP949, ZST, LZ4, selected output PASS");
     }
     static void Run(string root) {
+        string sample=Path.Combine(root,"1.txt");
+        File.WriteAllText(sample,"one");
+        foreach(var ext in new[]{"zip","7z"}) {
+            string dest=ExplorerAction.Destination(sample,ext);
+            Check(dest==Path.Combine(root,"1."+ext),"Same stem");
+            Archive.Create(new[]{sample},dest,1,new Job());
+            Check(Archive.Open(dest,new Job()).Items.Single().Name=="1.txt","Original file name");
+            Check(ExplorerAction.Destination(sample,ext)==Path.Combine(root,"1 (2)."+ext),"Quick name collision");
+        }
         CheckPreview(root);
         CheckConflicts(root);
         string source=Directory.CreateDirectory(Path.Combine(root,"원본")).FullName;

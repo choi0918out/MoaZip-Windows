@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="MoaZip.ExplorerTest" version="1.0.0.0" processorArchitecture="amd64"/>
+  <file name="MoaZipMenu.dll">
+    <comClass clsid="{C7E8CE16-893E-4E40-A94F-BBF7598F0551}" threadingModel="Apartment"/>
+    <comClass clsid="{9EC4F63A-6D4E-4686-8F76-0EA6CDDF01CF}" threadingModel="Apartment"/>
+  </file>
+</assembly>

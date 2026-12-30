@@ -59,12 +59,13 @@ class ExplorerTest {
         IntPtr handle=CreatePopupMenu();
         IContextMenu menu=null;
         try {
+            SHParseDisplayName(Path.GetDirectoryName(file),IntPtr.Zero,out context.folder,0,IntPtr.Zero);
             SHBindToParent(item,ref id,out context.psf,out child);
             Marshal.WriteIntPtr(context.items,child);
             Marshal.WriteIntPtr(context.handles,key.Handle.DangerousGetHandle());
             id=typeof(IContextMenu).GUID;
             SHCreateDefaultContextMenu(ref context,ref id,out menu);
-            Marshal.ThrowExceptionForHR(menu.QueryContextMenu(handle,0,1,0x6fff,0x10));
+            Marshal.ThrowExceptionForHR(menu.QueryContextMenu(handle,0,1,0x6fff,0x1090));
             var labels=Labels(handle,"",menu as IContextMenu2).ToArray();
             Console.WriteLine(Path.GetFileName(file)+"   "+String.Join(", ",labels));
             return labels;
@@ -72,11 +73,44 @@ class ExplorerTest {
             if(menu!=null)Marshal.ReleaseComObject(menu);
             DestroyMenu(handle);
             if(context.psf!=IntPtr.Zero)Marshal.Release(context.psf);
-            Marshal.FreeCoTaskMem(item);Marshal.FreeHGlobal(context.items);Marshal.FreeHGlobal(context.handles);
+            Marshal.FreeCoTaskMem(context.folder);Marshal.FreeCoTaskMem(item);Marshal.FreeHGlobal(context.items);Marshal.FreeHGlobal(context.handles);
             GC.KeepAlive(key);
         }
     }
     static void Check(bool ok,string name){if(!ok)throw new Exception(name);}
+    [ComImport,Guid("A08CE4D0-FA25-44AB-B57C-C7B1C323E0B9"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ICommand {
+        void GetTitle(IntPtr items,[MarshalAs(UnmanagedType.LPWStr)]out string name);
+        void GetIcon();void GetToolTip();void GetCanonicalName();
+        void GetState(IntPtr items,int slow,out uint state);
+    }
+    [DllImport("shell32.dll",PreserveSig=false)]
+    static extern void SHCreateShellItemArrayFromIDLists(uint count,IntPtr[] ids,out IntPtr items);
+    // The test manifest activates the adjacent DLL without installing it in Explorer.
+    static void CheckTitle(string path,string stem) {
+        IntPtr item,items=IntPtr.Zero;
+        SHParseDisplayName(path,IntPtr.Zero,out item,0,IntPtr.Zero);
+        try {
+            SHCreateShellItemArrayFromIDLists(1,new[]{item},out items);
+            foreach(var pair in ExplorerMenu.Handlers) {
+                var handler=(ICommand)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid(pair.Value)));
+                try {
+                    string title;
+                    handler.GetTitle(items,out title);
+                    string expected="‘"+stem.Replace("&","&&")+(pair.Key=="zip"?".zip’으로 압축":".7z’로 압축");
+                    Check(title==expected,"Title: "+title+" vs "+expected);
+                    uint state;
+                    handler.GetState(IntPtr.Zero,0,out state);
+                    Check(state==2,"Missing selection must be hidden");
+                    handler.GetState(items,0,out state);
+                    Check(state==0,"Single selection must be enabled");
+                } finally {Marshal.ReleaseComObject(handler);}
+            }
+        } finally {
+            if(items!=IntPtr.Zero)Marshal.Release(items);
+            Marshal.FreeCoTaskMem(item);
+        }
+    }
     static void CheckAssociations(RegistryKey key) {
         string exe=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"테스트 프로그램.exe");
         var links=new Associations(key,exe);
@@ -131,10 +165,12 @@ class ExplorerTest {
                 created=true;
                 CheckAssociations(key);
                 string exe=Path.Combine(root,"프로그램 폴더","MoaZip.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(exe));
+                File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"MoaZipMenu.dll"),Path.Combine(Path.GetDirectoryName(exe),"MoaZipMenu.dll"));
                 var menu=new ExplorerMenu(key,exe);
                 var opts=menu.Read();
                 Check(!opts.Enabled,"Initial");
-                opts.Enabled=true;
+                opts.Enabled=true;opts.ShowNames=false;
                 string zip=Path.Combine(root,"문서.ZIP"),txt=Path.Combine(root,"노트 & 1.txt"),split=Path.Combine(root,"분할.7z.001");
                 foreach(var f in new[]{zip,txt,split})File.WriteAllText(f,"data");
                 foreach(MenuLayout layout in Enum.GetValues(typeof(MenuLayout))) {
@@ -159,9 +195,47 @@ class ExplorerTest {
                     using(var cmd=zipKey.OpenSubKey("command"))
                         Check((string)cmd.GetValue("")=="\""+exe+"\" --explorer zip \"%1\"","Quoting");
                 }
+                opts.ShowNames=true;
+                opts.Selected.Add("7z");
+                string one=Path.Combine(root,"1.txt");
+                File.WriteAllText(one,"one");
+                CheckTitle(one,"1");
+                CheckTitle(txt,"노트 & 1");
+                CheckTitle(Directory.CreateDirectory(Path.Combine(root,"사진.2026")).FullName,"사진.2026");
+                foreach(string file in new[]{".env","README","보고서.최종.txt"}) {
+                    string path=Path.Combine(root,file);
+                    File.WriteAllText(path,"example");
+                    CheckTitle(path,Path.GetFileNameWithoutExtension(file)==""?file:Path.GetFileNameWithoutExtension(file));
+                }
+                foreach(MenuLayout layout in Enum.GetValues(typeof(MenuLayout))) {
+                    opts.Layout=layout;
+                    menu.Apply(opts);
+                    Check(menu.Read().ShowNames,"Show names");
+                    foreach(var pair in ExplorerMenu.Handlers) {
+                        string cls=@"Software\Classes\CLSID\"+pair.Value;
+                        using(var server=key.OpenSubKey(cls+@"\InprocServer32"))
+                            Check((string)server.GetValue("")==Path.Combine(Path.GetDirectoryName(exe),"MoaZipMenu.dll") &&
+                                (string)server.GetValue("ThreadingModel")=="Apartment","Named command registration");
+                        foreach(string kind in new[]{"*","Directory"}) {
+                            string suffix=layout==MenuLayout.Group?@"99.pack\shell\"+(pair.Key=="zip"?"01.zip":"02.7z"):
+                                (pair.Key=="zip"?"02.zip":"03.7z");
+                            using(var verb=key.OpenSubKey(@"Software\Classes\"+kind+@"\shell\MoaZip."+suffix))
+                                Check((string)verb.GetValue("ExplorerCommandHandler")==pair.Value,"Named verb");
+                        }
+                    }
+                }
+                opts.ShowNames=false;
+                menu.Apply(opts);
+                foreach(string id in ExplorerMenu.Handlers.Values)
+                    Check(key.OpenSubKey(@"Software\Classes\CLSID\"+id)==null,"Remove handler");
+                Check(!menu.Read().ShowNames,"Static mode");
+                opts.ShowNames=true;menu.Apply(opts);
+                Console.WriteLine("ZIP and 7Z titles, dotted folder, extensionless file, Unicode, escaping, layout, opt-out PASS");
                 using(var test=key.CreateSubKey(@"Software\Classes\*\shell\MoaZip.other"))test.SetValue("untouched","true");
                 opts.Enabled=false;menu.Apply(opts);
                 Check(!menu.Read().Enabled,"Disabled");
+                foreach(string id in ExplorerMenu.Handlers.Values)
+                    Check(key.OpenSubKey(@"Software\Classes\CLSID\"+id)==null,"Disable handler");
                 using(var other=key.OpenSubKey(@"Software\Classes\*\shell"))
                     Check(other.GetSubKeyNames().Single()=="MoaZip.other","Other keys");
                 using(var foreign=key.CreateSubKey(@"Software\Classes\*\shell\MoaZip.02.zip"))foreign.SetValue("foreign",1);

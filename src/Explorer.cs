@@ -53,17 +53,23 @@ namespace Moa {
     internal enum MenuLayout { Primary, All, Group }
     internal sealed class ExplorerOptions {
         internal bool Enabled;
+        internal bool ShowNames=true;
         internal MenuLayout Layout;
         internal string Executable;
         internal HashSet<string> Selected=new HashSet<string>(ExplorerAction.All.Select(a=>a.Id));
     }
 
-    // Static, single-selection verbs. No file associations or in-process shell extension.
+    // Only ZIP/7Z can opt into a dynamic title. All other verbs remain static.
     internal sealed class ExplorerMenu {
         const string Owner="MoaZip.Explorer.1";
         const string Files=@"*\shell\MoaZip.";
         const string Folders=@"Directory\shell\MoaZip.";
         const string ClassPath=@"Software\Classes\";
+        internal static readonly Dictionary<string,string> Handlers=new Dictionary<string,string>{
+            {"zip","{C7E8CE16-893E-4E40-A94F-BBF7598F0551}"},
+            {"7z","{9EC4F63A-6D4E-4686-8F76-0EA6CDDF01CF}"}
+        };
+        string MenuLibrary {get{return Path.Combine(Path.GetDirectoryName(exe),"MoaZipMenu.dll");}}
         readonly RegistryKey user;
         readonly string exe;
         internal static readonly string ArchiveQuery="("+
@@ -97,6 +103,7 @@ namespace Moa {
                 CheckOwner(key);
                 if(options.Enabled)continue;
                 options.Enabled=true;
+                options.ShowNames=(int)key.GetValue("MoaZipShowNames",0)!=0;
                 options.Executable=key.GetValue("MoaZipPath") as string;
                 int layout=(int)key.GetValue("MoaZipLayout",0);
                 if(Enum.IsDefined(typeof(MenuLayout),layout))options.Layout=(MenuLayout)layout;
@@ -111,8 +118,11 @@ namespace Moa {
             key.SetValue("NeverDefault","");
             key.SetValue("MultiSelectModel","Single");
         }
-        void Command(RegistryKey key,ExplorerAction a) {
+        void Command(RegistryKey key,ExplorerAction a,ExplorerOptions options) {
             Describe(key,a.Title);
+            string handler;
+            if(options.ShowNames && Handlers.TryGetValue(a.Id,out handler))
+                key.SetValue("ExplorerCommandHandler",handler);
             using(var command=key.CreateSubKey("command"))
                 command.SetValue("","\""+exe+"\" --explorer "+a.Id+" \"%1\"");
         }
@@ -123,20 +133,44 @@ namespace Moa {
                 using(var key=user.CreateSubKey(ClassPath+prefix+Verb(group.Key))) {
                     key.SetValue("MoaZipOwner",Owner);
                     key.SetValue("MoaZipPath",exe);
+                    key.SetValue("MoaZipShowNames",options.ShowNames?1:0);
                     key.SetValue("MoaZipLayout",(int)options.Layout);
                     key.SetValue("MoaZipActions",options.Selected.ToArray());
                     if(prefix==Files)key.SetValue("AppliesTo",archive?ArchiveQuery:"NOT ("+ArchiveQuery+")");
-                    if(group.Key!="pack" && group.Key!="unpack"){Command(key,group.Single());continue;}
+                    if(group.Key!="pack" && group.Key!="unpack"){Command(key,group.Single(),options);continue;}
                     Describe(key,options.Layout==MenuLayout.Group?"모아집":"모아집 더 보기");
                     key.SetValue("SubCommands","");
                     int index=0;
                     foreach(var action in group)
                         using(var child=key.CreateSubKey(@"shell\"+(++index).ToString("D2")+"."+action.Id))
-                            Command(child,action);
+                            Command(child,action,options);
+                }
+            }
+        }
+        static string ClassKey(string id){return ClassPath+@"CLSID\"+id;}
+        void UpdateHandlers(ExplorerOptions options) {
+            foreach(var pair in Handlers) {
+                string path=ClassKey(pair.Value);
+                bool keep=options.Enabled && options.ShowNames && options.Selected.Contains(pair.Key);
+                using(var current=user.OpenSubKey(path)) {
+                    if(current!=null)CheckOwner(current);
+                    else if(!keep)continue;
+                }
+                if(!keep) {
+                    user.DeleteSubKeyTree(path,false);
+                    continue;
+                }
+                using(var cls=user.CreateSubKey(path)) {
+                    cls.SetValue("MoaZipOwner",Owner);
+                    using(var server=cls.CreateSubKey("InprocServer32")) {
+                        server.SetValue("",MenuLibrary);
+                        server.SetValue("ThreadingModel","Apartment");
+                    }
                 }
             }
         }
         void Replace(ExplorerOptions options) {
+            UpdateHandlers(options);
             foreach(string name in Keys()) {
                 using(var key=user.OpenSubKey(ClassPath+name)) {
                     if(key==null)continue;
@@ -151,7 +185,10 @@ namespace Moa {
             if(options.Enabled && !ExplorerAction.All.Any(a=>options.Selected.Contains(a.Id)))
                 throw new IOException("표시할 메뉴를 하나 이상 선택해 주세요.");
             var before=Read();
-            if(!before.Enabled && !options.Enabled)return;
+            foreach(string id in Handlers.Values)
+                using(var cls=user.OpenSubKey(ClassKey(id)))if(cls!=null)CheckOwner(cls);
+            if(options.Enabled && options.ShowNames && Handlers.Keys.Any(options.Selected.Contains) && !File.Exists(MenuLibrary))
+                throw new IOException("MoaZipMenu.dll을 찾을 수 없습니다. 배포 폴더를 확인하거나 결과 파일명 표시를 끄세요.");
             try { Replace(options); }
             catch(Exception error) {
                 try {new ExplorerMenu(user,before.Executable??exe).Replace(before);}

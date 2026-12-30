@@ -217,7 +217,9 @@ class Interaction {
                 var options=b.Children.OfType<StackPanel>().First();
                 var combo=options.Children.OfType<ComboBox>().Single();
                 combo.SelectedIndex=2;combo.SelectedIndex=0;
-                Picture(b,"explorer18");
+                var names=options.Children.OfType<CheckBox>().Single();
+                names.IsChecked=true;
+                Picture(b,"explorer28");
                 if(!options.IsEnabled)throw new Exception("Menu options");
             },true);
             Click((Button)w.FindName("Explorer"));

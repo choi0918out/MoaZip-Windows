@@ -18,12 +18,19 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 .\build.ps1 -Test
 ~~~
 
-- 빌드 스크립트는 vendor의 공식 파일 해시를 확인하고 WPF 아이콘을 만든 뒤 C# 컴파일러로 빌드합니다. 결과는 dist\2.7\MoaZip\MoaZip.exe 및 dist\MoaZip-2.7-win-x64.zip입니다. 테스트를 생략하려면 -Test를 빼세요.
+- 빌드 스크립트는 vendor의 공식 파일 해시를 확인하고 WPF 아이콘을 만든 뒤 C# 컴파일러로 빌드합니다. 결과는 dist\2.8\MoaZip\MoaZip.exe 및 dist\MoaZip-2.8-win-x64.zip입니다. 테스트를 생략하려면 -Test를 빼세요.
 - src\SevenZip.cs는 7z.dll과 연결하는 x64 COM 인터페이스입니다. Archive.cs와 Volumes.cs가 파일 처리를, Main.xaml, App.cs, Dialogs.cs가 화면과 작업 흐름을 담당합니다.
 - tests\Smoke.cs는 파일 비교, 비밀번호, 외부 7-Zip 호환성, 분할 파일 누락, 취소, 인터넷 출처 표시 및 손상된 파일 처리를 시험합니다. 출처 표시 시험에는 NTFS가 필요합니다. makecab.exe가 있으면 CAB 시험도 수행합니다.
 - RAR 시험은 선택 사항입니다. [SharpCompress 공개 테스트 자료](https://github.com/adamhathcock/sharpcompress/tree/master/tests/TestArchives/Archives) 중 Rar.comment.rar와 Rar5.rar를 각각 build\sample.rar, build\sample5.rar로 저장한 경우 실행합니다. 자료는 재배포 ZIP에서 제외했습니다. 파일 내용 중 텍스트 항목만 디스크에 풀고 크기를 검사합니다.
 - tests\Render.cs는 첫 화면, 새 압축, 파일 목록을 build 폴더에 PNG로 렌더링하고 검색을 확인합니다. 일반 ZIP을 만든 후 화면에 Rust 엔진 표시가 나오는지 확인합니다.
 - 대화상자 테스트는 데스크톱 세션에서 .\build\Interaction.exe로 따로 실행하세요. 도움말과 비밀번호 입력, 선택 풀기 위치 대화상자를 자동으로 열고 닫습니다.
+
+## 2.8 탐색기 우클릭 메뉴에 압축 파일명 표시
+
+- Visual Studio Installer의 vswhere로 x64 C++ 빌드 도구를 찾고 src\ExplorerCommand.cpp를 MoaZipMenu.dll로 빌드합니다. 실행 파일과 같은 폴더에 배포합니다.
+- ZIP·7Z 바로 압축의 파일명 표시를 켜고 적용하면 선택한 명령에 대해서만 현재 사용자의 Software\Classes\CLSID 아래에 Apartment 방식의 [IExplorerCommand](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-iexplorercommand)를 등록합니다. 끄면 해당 등록을 제거합니다. 다른 동작은 기존 정적 메뉴를 사용합니다.
+- GetTitle은 선택 항목의 파일명과 폴더 속성으로 기본 출력 이름을 만들고, Invoke는 DLL과 같은 폴더의 MoaZip.exe를 실행합니다. 압축 위치 설정과 이름 충돌은 앱에서 처리합니다.
+- 빌드 후 .\build\ExplorerTest.exe에서 테스트 전용 매니페스트로 DLL을 불러와 실제 셸 항목의 표시 이름을 검사합니다. 등록과 해제는 임시 키에서 검사합니다. tests\QuickTest.cs는 1.txt의 ZIP·7Z 보관 이름과 중복 처리를 확인합니다.
 
 ## 2.7 ZIP·7Z 편집
 
@@ -82,7 +89,7 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 
 ## 1.8 탐색기 연동과 빠른 작업
 
-- src\Explorer.cs가 현재 계정의 HKCU\Software\Classes 아래 *\shell 및 Directory\shell에 선택한 모아집 동사만 등록합니다. [Windows 정적 메뉴](https://learn.microsoft.com/en-us/windows/win32/shell/context-menu-handlers)와 [단일 선택 모델](https://learn.microsoft.com/en-us/windows/win32/shell/how-to-employ-the-verb-selection-model)을 사용합니다. 기본 앱이나 Explorer 프로세스를 변경하지 않습니다. 프로그램 경로와 파일 경로는 각각 따옴표로 묶고, 인수는 --explorer, 허용된 작업 ID, 경로 순서입니다. 비밀번호는 인수로 전달하지 않습니다.
+- src\Explorer.cs가 현재 계정의 HKCU\Software\Classes 아래 *\shell 및 Directory\shell에 선택한 모아집 동사만 등록합니다. [Windows 정적 메뉴](https://learn.microsoft.com/en-us/windows/win32/shell/context-menu-handlers)와 [단일 선택 모델](https://learn.microsoft.com/en-us/windows/win32/shell/how-to-employ-the-verb-selection-model)을 사용합니다. 기본 앱 연결은 유지됩니다. 2.8부터 ZIP·7Z의 파일명 표시를 켜면 해당 항목만 동적으로 표시됩니다. 프로그램 경로와 파일 경로는 각각 따옴표로 묶고, 인수는 --explorer, 허용된 작업 ID, 경로 순서입니다. 비밀번호는 인수로 전달하지 않습니다.
 - src\ExplorerDialog.cs에서 메뉴를 설정합니다. 1.8의 Publish는 검사가 끝난 임시 폴더에서 실제로 생성된 최상위 항목 수를 확인합니다. 2.1부터 src\OutputPlan.cs에서 사용자가 선택한 방식으로 중복 항목을 처리합니다.
 - -Test로 tests\QuickTest.cs의 자동 분류, 이름 충돌, 취소, 암시적 폴더 검사를 실행합니다. 빌드 후 .\build\ExplorerTest.exe를 따로 실행하면 HKCU\Software\MoaZipTest-임의값에 시험용 키를 만들고 [SHCreateDefaultContextMenu](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shcreatedefaultcontextmenu)로 메뉴와 하위 항목을 확인한 뒤 시험용 키를 삭제합니다. 실제 탐색기 메뉴를 등록하지 않습니다. Interaction.exe에서는 설정 창을 열고 적용 없이 취소하며 암호화한 파일의 알아서 풀기도 확인합니다.
 

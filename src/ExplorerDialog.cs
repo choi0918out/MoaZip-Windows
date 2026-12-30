@@ -24,9 +24,13 @@ namespace Moa {
                 "선택한 기능 모두 바로 표시",
                 "모두 ‘모아집’ 하위 메뉴로 묶기"},SelectedIndex=(int)options.Layout};
             panel.Children.Add(layout);
+            var showNames=new CheckBox{Name="ShowNames",Content="ZIP·7Z 메뉴에 파일명 표시  ( ‘1.zip’으로 압축 )",
+                IsChecked=options.ShowNames,Margin=new Thickness(0,13,0,0),VerticalContentAlignment=VerticalAlignment.Center,
+                ToolTip="ZIP과 7Z 바로 압축에 적용됩니다. 이름이 겹치면 저장할 때 번호를 붙입니다."};
+            panel.Children.Add(showNames);
             var grid=new Grid{Margin=new Thickness(0,12,0,0)};
             var scroll=new ScrollViewer{Content=grid,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
-                MaxHeight=Math.Max(100,SystemParameters.WorkArea.Height-416)};
+                MaxHeight=Math.Max(100,SystemParameters.WorkArea.Height-452)};
             panel.Children.Add(new Border{Background=p.Tone("Surface"),Child=scroll,CornerRadius=new CornerRadius(8),
                 Margin=new Thickness(0,12,0,0),Padding=new Thickness(16,0,12,10)});
             var controls=new Dictionary<string,CheckBox>();
@@ -47,6 +51,7 @@ namespace Moa {
             controls["here"].ToolTip="현재 위치에 풉니다. 이름이 겹치면 번호를 붙입니다.";
             Action refresh=delegate {
                 panel.IsEnabled=enabled.IsChecked==true;
+                showNames.IsEnabled=controls["zip"].IsChecked==true || controls["7z"].IsChecked==true;
                 p.submit.IsEnabled=!panel.IsEnabled || controls.Values.Any(c=>c.IsChecked==true);
                 foreach(var a in ExplorerAction.All)
                     controls[a.Id].FontWeight=layout.SelectedIndex==0 && a.Primary?FontWeights.SemiBold:FontWeights.Normal;
@@ -63,6 +68,7 @@ namespace Moa {
                 FontSize=12,Foreground=p.Tone("Muted")};
             p.body.Children.Add(location);
             p.Show(delegate {
+                options.ShowNames=showNames.IsChecked==true;
                 options.Enabled=enabled.IsChecked==true;
                 options.Layout=(MenuLayout)layout.SelectedIndex;
                 options.Selected=new HashSet<string>(controls.Where(pair=>pair.Value.IsChecked==true).Select(pair=>pair.Key));

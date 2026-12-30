@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
-$dist = "dist\2.7\MoaZip"
+$dist = "dist\2.8\MoaZip"
 New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
 $files = @{
   '7z.dll' = '500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E'
@@ -20,6 +20,12 @@ $app = $core + @('src\App.cs','src\Navigation.cs','src\FileView.cs','src\DragOut
 function Assert-ProcessExit {
     if ($LASTEXITCODE -ne 0) {throw "Process failed with exit code $LASTEXITCODE"}
 }
+$visualStudio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$visualStudio) {throw 'Visual Studio x64 C++ build tools required'}
+$vc = Join-Path $visualStudio 'VC\Auxiliary\Build\vcvars64.bat'
+& cmd.exe /d /c "call ""$vc"" >nul && cl.exe /nologo /utf-8 /O2 /EHsc /std:c++17 /MT /LD /W4 /WX /guard:cf /Fobuild\ExplorerCommand.obj src\ExplorerCommand.cpp ole32.lib shlwapi.lib uuid.lib /link /guard:cf /EXPORT:DllGetClassObject,PRIVATE /EXPORT:DllCanUnloadNow,PRIVATE /OUT:build\MoaZipMenu.dll /IMPLIB:build\MoaZipMenu.lib"
+if ($LASTEXITCODE) {throw 'Explorer command build failed'}
+Copy-Item -LiteralPath build\MoaZipMenu.dll -Destination $dist -Force
 $triple='x86_64-pc-windows-msvc'
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS='-C target-feature=+crt-static'
 $manifest = 'engine\Cargo.toml'
@@ -70,7 +76,7 @@ if ($Test) {
     Assert-ProcessExit
     & .\build\ShellDrop.exe
     Assert-ProcessExit
-    & $compiler @flags @wpf /out:build\ExplorerTest.exe /main:ExplorerTest @app tests\ExplorerTest.cs
+    & $compiler @flags @wpf /win32manifest:tests\ExplorerTest.manifest /out:build\ExplorerTest.exe /main:ExplorerTest @app tests\ExplorerTest.cs
     Assert-ProcessExit
     & .\build\Render.exe
     Assert-ProcessExit
@@ -102,6 +108,6 @@ foreach($pkg in $meta.packages) {
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot "$dist\licenses\Rust-dependencies.txt"),$credits.ToString())
 $sysroot=(& rustc --print sysroot)
 Copy-Item -LiteralPath "$sysroot\share\doc\rust\COPYRIGHT-library.html" -Destination "$dist\licenses" -Force
-Compress-Archive -LiteralPath $dist -DestinationPath "dist\MoaZip-2.7-win-x64.zip" -Force
-Get-FileHash -LiteralPath "dist\MoaZip-2.7-win-x64.zip" | Format-List
+Compress-Archive -LiteralPath $dist -DestinationPath "dist\MoaZip-2.8-win-x64.zip" -Force
+Get-FileHash -LiteralPath "dist\MoaZip-2.8-win-x64.zip" | Format-List
 
