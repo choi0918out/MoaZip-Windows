@@ -140,6 +140,8 @@ namespace Moa {
     [ClassInterface(ClassInterfaceType.None)]
     public sealed class Unpacking : Job, IExtract, IDisposable {
         internal List<Entry> Items;
+        internal MemoryStream Preview {get;set;}
+        internal long PreviewSize {get;private set;}
         internal string Root;
         internal HashSet<uint> Wanted;
         internal string Zone;
@@ -150,8 +152,14 @@ namespace Moa {
         public void GetStream(uint id,out IWrite stream,int mode) {
             Dispose(); stream=null; path=null;
             item=Items[(int)id]; Item(item.Relative);
-            if(mode!=0 || Root==null || !Wanted.Contains(id)) return;
+            if(mode!=0 || !Wanted.Contains(id)) return;
             try {
+                if(Preview!=null) {
+                    writer=new Output(Preview,Token,item.Size);
+                    stream=writer;
+                    return;
+                }
+                if(Root==null)return;
                 path=Archive.SafePath(Root,item.Relative);
                 string dir=item.Folder?path:Path.GetDirectoryName(path);
                 Directory.CreateDirectory(dir);
@@ -181,12 +189,20 @@ namespace Moa {
                 }
             } catch(Exception ex) { Error=ex; throw; }
         }
-        public void Dispose() {if(writer!=null){ writer.Dispose(); writer=null; }}
+        public void Dispose() {
+            if(writer==null)return;
+            if(Preview!=null)PreviewSize=Preview.Position;
+            writer.Dispose(); writer=null;
+        }
     }
     internal enum ExtractMode { Folder, Smart, Here }
     public class Archive {
         public const string Filter="압축 파일|*.zip;*.zst;*.zstd;*.tzst;*.lz4;*.7z;*.7z.001;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz;*.cab;*.iso;*.jar;*.zipx;*.apk;*.epub|모든 파일|*.*";
+        // FileName always identifies the physical source, including for zone and overwrite protection.
         public readonly string FileName;
+        byte[] embedded;
+        internal string InnerName {get;private set;}
+        internal string DisplayPath {get{return InnerName==null?FileName:Path.Combine(Path.GetDirectoryName(FileName),InnerName);}}
         public readonly List<Entry> Items=new List<Entry>();
         public long Length;
         DateTime stamp;
@@ -289,8 +305,8 @@ namespace Moa {
         Entry ReadEntry(IReader r,uint id) {
             string name=(string)Field(r,id,3);
             if(String.IsNullOrEmpty(name)) {
-                name=Path.GetFileNameWithoutExtension(FileName);
-                if(Path.GetExtension(FileName).ToLowerInvariant()==".tgz") name+=".tar";
+                name=Path.GetFileNameWithoutExtension(DisplayPath);
+                if(Path.GetExtension(DisplayPath).ToLowerInvariant()==".tgz") name+=".tar";
             }
             bool folder=(bool?)Field(r,id,6)??false;
             name=name.Replace('/','\\');
@@ -303,16 +319,16 @@ namespace Moa {
                 Modified=(DateTime?)Field(r,id,12)??default(DateTime) };
         }
         void WithReader(Job job,Action<IReader> action) {
-            using(Stream f=Volumes.First(FileName)?(Stream)new Volumes(FileName,0,job.Token):File.OpenRead(FileName))
+            using(Stream f=embedded!=null?(Stream)new MemoryStream(embedded,false):Volumes.First(FileName)?(Stream)new Volumes(FileName,0,job.Token):File.OpenRead(FileName))
             using(var input=new Input(f,job.Token)) {
-                if(format!=0 && (Length!=f.Length || stamp!=File.GetLastWriteTimeUtc(FileName))) throw new IOException("압축 파일이 바뀌었습니다. 다시 열어 주세요.");
+                if(embedded==null && format!=0 && (Length!=f.Length || stamp!=File.GetLastWriteTimeUtc(FileName))) throw new IOException("압축 파일이 바뀌었습니다. 다시 열어 주세요.");
                 var set=f as Volumes;
                 if(set!=null) {
                     if(volumes!=null && !volumes.SequenceEqual(set.Stamps)) throw new IOException("분할 파일이 바뀌었습니다. 다시 열어 주세요.");
                     volumes=set.Stamps;
                 }
                 Length=f.Length; stamp=File.GetLastWriteTimeUtc(FileName);
-                foreach(int code in format==0?Codes(FileName):new[]{format}) {
+                foreach(int code in format==0?Codes(DisplayPath):new[]{format}) {
                     var r=Native.New<IReader>(code);
                     try {
                         if(code==1 && Names!=null && Names.Effective!=0) {
@@ -369,6 +385,47 @@ namespace Moa {
             });
             return a;
         }
+        internal Archive OpenInside(Entry entry,byte[] bytes,Job job) {
+            var inner=new Archive(FileName){embedded=bytes,InnerName=entry.Name};
+            inner.WithReader(job,r=>{
+                uint count;r.Count(out count);
+                if(count>100000)throw new InvalidDataException("내부 압축 파일의 항목이 10만 개를 넘습니다. 먼저 선택 풀기를 이용하세요.");
+                for(uint i=0;i<count;i++){
+                    job.Token.ThrowIfCancellationRequested();
+                    inner.Items.Add(inner.ReadEntry(r,i));
+                }
+            });
+            return inner;
+        }
+        internal byte[] PreviewBytes(Entry entry,Job job) {
+            if(entry.Folder || entry.Size<0 || entry.Size>64*1024*1024 || entry.Id>=Items.Count || Items[(int)entry.Id]!=entry)
+                throw new InvalidDataException("미리볼 수 없는 항목입니다. 선택 풀기를 이용하세요.");
+            job.Token.ThrowIfCancellationRequested();
+            job.Route=Storage.Route(new[]{FileName},null);
+            byte[] bytes=new byte[(int)entry.Size];
+            using(var output=new MemoryStream(bytes)) {
+                if(UsesRust) {
+                    using(var guard=File.OpenRead(FileName)) {
+                        if(guard.Length!=Length || stamp!=File.GetLastWriteTimeUtc(FileName))
+                            throw new IOException("압축 파일이 바뀌었습니다. 다시 열어 주세요.");
+                        RustZip.Extract(FileName,null,new List<Entry>{entry},job,Names==null?0:Names.Effective,Codec,output);
+                        if(output.Position!=entry.Size)throw new InvalidDataException("파일 크기가 일치하지 않습니다.");
+                    }
+                } else WithReader(job,r=>{
+                    uint count;r.Count(out count);
+                    if(count!=Items.Count)throw new IOException("압축 파일이 바뀌었습니다.");
+                    var ids=new[]{entry.Id};
+                    using(var op=new Unpacking{Preview=output,Token=job.Token,Secret=job.Secret,Items=Items,Wanted=new HashSet<uint>(ids)}) {
+                        int hr=r.Extract(ids,1,0,op);
+                        op.Check(hr,"미리보기 데이터를 읽지 못했습니다.");
+                        job.Asked|=op.Asked;
+                        if(op.Done!=1 || op.PreviewSize!=entry.Size)throw new InvalidDataException("파일 크기가 일치하지 않습니다.");
+                    }
+                });
+            }
+            job.Token.ThrowIfCancellationRequested();
+            return bytes;
+        }
         internal bool SameFile(Archive other) {
             return other.FileName==FileName && other.Length==Length && other.stamp==stamp && other.Items.Count==Items.Count;
         }
@@ -400,7 +457,7 @@ namespace Moa {
             return ExtractInto(Path.GetDirectoryName(FileName),mode,job);
         }
         internal string ExtractInto(string directory,ExtractMode mode,Job job) {
-            return Extract(SafePath(directory,FolderName(FileName)),null,job,mode);
+            return Extract(SafePath(directory,FolderName(DisplayPath)),null,job,mode);
         }
         // A null target runs the codec's integrity test without writing output.
         public string Extract(string target,uint[] ids,Job job) {
@@ -437,7 +494,7 @@ namespace Moa {
                         if(item.Size<0 || item.Size>long.MaxValue-original){original=0;break;}
                         original+=item.Size;
                     }
-                    job.Meter.Describe(FormatName(FileName),false,original,Length);
+                    job.Meter.Describe(FormatName(DisplayPath),false,original,Length);
                 }
                 if(UsesRust) {
                     using(var guard=File.OpenRead(FileName)) {

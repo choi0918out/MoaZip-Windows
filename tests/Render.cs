@@ -59,7 +59,8 @@ class Render {
             var reset=app.ChangeEncoding(0);Wait(()=>reset.IsCompleted);
             if(!reset.Result || !label.Text.Contains("자동"))throw new Exception("Reset auto");
             var nested=(Entry)table.Items[1];
-            if(!app.OpenRow(nested) || table.SelectedItem!=nested)throw new Exception("Reveal before decoding");
+            app.Reveal(nested);
+            if(table.SelectedItem!=nested)throw new Exception("Reveal before decoding");
             var manual=app.ChangeEncoding(932);Wait(()=>manual.IsCompleted);
             if(!manual.Result || table.SelectedItem==null || ((Entry)table.SelectedItem).Id!=nested.Id)
                 throw new Exception("Folder selection lost on decoding");
@@ -116,7 +117,8 @@ class Render {
             if(table.Items.Count!=2 || find("표지.png")==null)throw new Exception("Restore after search");
             box.Text="최종.pdf";
             var target=find("최종.pdf");
-            if(!app.OpenRow(target) || box.Text!="" || table.SelectedItem!=target || table.Items.Count!=1)
+            app.Reveal(target);
+            if(box.Text!="" || table.SelectedItem!=target || table.Items.Count!=1)
                 throw new Exception("Reveal file");
             Save(app,"deep22",true);
             if(crumbs.Children.OfType<Button>().Count()!=3)throw new Exception("Deep path");
@@ -132,6 +134,66 @@ class Render {
             if(((DockPanel)w.FindName("Navigation")).Visibility!=Visibility.Collapsed || table.Columns[4].Visibility!=Visibility.Visible)
                 throw new Exception("Compose after navigation");
             Console.WriteLine("Implicit, explicit, empty, nested folders, selected extraction, search and flat view PASS");
+        } finally {Directory.Delete(root,true);}
+    }
+    static void CheckPreview(App app) {
+        string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","viewer-"+Guid.NewGuid().ToString("N"))).FullName;
+        try {
+            string inner=Path.Combine(root,"회의 자료.7z"),outer=Path.Combine(root,"주간 보고.zip");
+            var report=Path.Combine(root,"작업 메모.txt");
+            File.WriteAllText(report,"모아집 2.3   /   작업 메모\r\n\r\n01   압축 파일 안에서 사진 확인하기\r\n02   필요한 문서만 골라 풀기\r\n03   바깥 압축 파일로 돌아가기");
+            var pic=Path.Combine(root,"폴더 화면.png");File.Copy("build/root22.png",pic);
+            var other=Path.Combine(root,"다크 모드.png");File.Copy("build/folders22-dark.png",other);
+            Archive.Create(new[]{report,pic,other},inner,1,new Job());
+            Archive.Create(new[]{inner,report},outer,1,new Job());
+            var w=app.Window;
+            var table=(DataGrid)w.FindName("List");
+            var query=(TextBox)w.FindName("Query");
+            var pane=(Grid)w.FindName("PreviewPane");
+            var photo=(Image)w.FindName("Photo");
+            var title=(TextBlock)w.FindName("PreviewTitle");
+            var body=(TextBox)w.FindName("DocumentText");
+            Func<string,Entry> find=name=>table.Items.Cast<Entry>().Single(x=>x.Name==name);
+            Action<string> click=name=>((Button)w.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            app.Switch(0);app.Open(outer);
+            Wait(()=>table.Items.Count==2);
+            query.Text=".7z";
+            var target=find("회의 자료.7z");
+            Save(app,"outer23");
+            var row=(DataGridRow)table.ItemContainerGenerator.ContainerFromItem(target);
+            if(row==null)throw new Exception("Missing nested row");
+            table.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left){
+                RoutedEvent=Control.MouseDoubleClickEvent,Source=row});
+            Wait(()=>table.Items.Count==3);
+            Save(app,"inside23");
+            app.OpenRow(find("작업 메모.txt"));
+            Wait(()=>pane.IsVisible || pane.Visibility==Visibility.Visible);
+            if(!body.Text.Contains("작업 메모") || !((Button)w.FindName("Selected")).IsEnabled)throw new Exception("Preview text");
+            Save(app,"document23");
+            if(body.ActualHeight<200)throw new Exception("Preview text clipped");
+            click("ExitPreview");
+            var first=table.Items.Cast<Entry>().First(x=>x.Name.EndsWith(".png"));
+            table.SelectedItem=first;
+            click("PreviewItem");
+            Wait(()=>photo.Source!=null);
+            Save(app,"image23",true);
+            if(photo.Width<300 || photo.Width>800)throw new Exception("Preview fit");
+            double width=photo.Width;click("Larger");
+            if(photo.Width<=width)throw new Exception("Zoom");
+            click("NextItem");
+            Wait(()=>title.Text!=first.Name);
+            click("PreviousItem");
+            Wait(()=>title.Text==first.Name);
+            click("ExitPreview");
+            if(photo.Source!=null || body.Text!="")throw new Exception("Preview cleanup");
+            click("OuterArchive");
+            if(query.Text!=".7z" || table.SelectedItem!=target || table.Items.Count!=1)throw new Exception("Outer restoration");
+            query.Clear();
+            app.OpenRow(find("작업 메모.txt"));
+            Wait(()=>body.Text.Contains("작업 메모"));
+            app.Switch(0);
+            if(pane.Visibility==Visibility.Visible || body.Text!="")throw new Exception("Home reset");
+            Console.WriteLine("Nested browse, preview, zoom, previous/next, outer selection, home PASS");
         } finally {Directory.Delete(root,true);}
     }
     static void CheckTheme() {
@@ -416,7 +478,7 @@ class Render {
             if(((DataGrid)app.Window.FindName("List")).Items.Count!=2) return 2;
             ((TextBox)app.Window.FindName("Query")).Text=".txt";
             if(((DataGrid)app.Window.FindName("List")).Items.Count!=1)return 3;
-            CheckMeter(app);CheckEncodings(app);CheckNavigation(app);return 0;
+            CheckMeter(app);CheckEncodings(app);CheckNavigation(app);CheckPreview(app);return 0;
         } catch(Exception e){Console.WriteLine(e);return 1;}
     }
 }

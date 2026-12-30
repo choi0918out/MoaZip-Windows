@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.3.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -50,7 +50,7 @@ namespace Moa {
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml")) Window=(Window)XamlReader.Load(s);
             InitTheme();
             table=C<DataGrid>("List"); query=C<TextBox>("Query");
-            vault.Locked=delegate {secret=null;C<PasswordBox>("Pass").Clear();C<PasswordBox>("Confirm").Clear();};
+            vault.Locked=delegate {secret=null;foreach(var outer in containers)outer.Password=null;C<PasswordBox>("Pass").Clear();C<PasswordBox>("Confirm").Clear();};
             Window.Closed+=delegate{vault.Dispose();};
             Text("PerfLabel").Text="성능 · "+settings.Label;
             On("Performance",ConfigurePerformance);
@@ -96,7 +96,7 @@ namespace Moa {
             };
             C<CheckBox>("Bundle").Click+=delegate{Update();};
             table.SelectionChanged+=delegate{ Update(); Window.Dispatcher.BeginInvoke(new Action(Update)); };
-            SetupNavigation();
+            SetupNavigation();SetupPreview();
             Window.PreviewKeyDown+=KeyDown;
             Window.PreviewDragOver+=delegate(object s,DragEventArgs e) {
                 e.Effects=active==null && e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
@@ -127,6 +127,7 @@ namespace Moa {
         }
         void KeyDown(object sender,KeyEventArgs e) {
             if(active!=null) { if(e.Key==Key.Escape) Cancel(); return; }
+            if(PreviewKey(e)){e.Handled=true;return;}
             if(NavigationKey(e)){e.Handled=true;return;}
             if(Keyboard.Modifiers==ModifierKeys.Alt && (e.Key==Key.Home || e.SystemKey==Key.Home)){
                 GoHome();e.Handled=true;return;
@@ -173,6 +174,9 @@ namespace Moa {
             if(d.ShowDialog(Window)==true) Add(d.FileNames);
         }
         internal void Switch(int next) {
+            ClosePreview(false);
+            if(next!=1)containers.Clear();
+            Visible("OuterArchive",next==1 && containers.Count>0);
             mode=next;
             requirePassword=false;
             Text("PassLabel").Text="비밀번호 (선택)";
@@ -197,10 +201,11 @@ namespace Moa {
             Visible("ReadBar",mode==1);Visible("WriteBar",mode==2);Visible("Settings",mode==2);Visible("Tag",mode==1);
             table.Columns[2].Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
             table.Columns[4].Header=mode==1?"내부 경로":"원본 위치";
-            Text("Heading").Text=mode==1?Path.GetFileName(archive.FileName):mode==3?"일괄 풀기":"새로 압축";
-            Text("Heading").ToolTip=mode==1?archive.FileName:null;
+            Text("Heading").Text=mode==1?Path.GetFileName(archive.DisplayPath):mode==3?"일괄 풀기":"새로 압축";
+            Text("Heading").ToolTip=mode==1?archive.FileName+String.Concat(containers.Reverse().Select(x=>"  ›  "+x.Child.Relative)):null;
+            if(containers.Count>0)Btn("OuterArchive").ToolTip=Path.GetFileName(containers.Peek().Source.DisplayPath)+" 파일로 돌아가기  Alt+←";
             Window.Title=(mode==0?"모아집":Text("Heading").Text+"  ·  모아집");
-            if(mode==1) Text("Type").Text=archive.Codec>=4?(archive.Codec==5?"TAR.ZST":"TAR.LZ4"):Volumes.First(archive.FileName)?"7Z 분할":Path.GetExtension(archive.FileName).TrimStart('.').ToUpperInvariant();
+            if(mode==1) Text("Type").Text=archive.Codec>=4?(archive.Codec==5?"TAR.ZST":"TAR.LZ4"):Volumes.First(archive.DisplayPath)?"7Z 분할":Path.GetExtension(archive.DisplayPath).TrimStart('.').ToUpperInvariant();
             EncodingLabel();
             if(mode==1) {
                 currentFolder=rootFolder;
@@ -242,6 +247,9 @@ namespace Moa {
             Text("Status").ToolTip=null;
             if(mode==3){UpdateBatch();return;}
             int n=table.SelectedItems.Count;
+            Btn("PreviewItem").IsEnabled=mode==1 && n==1 && PreviewData.Kind(table.SelectedItem as Entry)!=PreviewKind.None;
+            Btn("PreviewItem").ToolTip=Btn("PreviewItem").IsEnabled?"파일 미리보기 또는 내부 압축 파일 열기  Space":
+                n==1?"미리보기를 지원하지 않는 항목입니다. 선택 풀기로 꺼낼 수 있습니다.":"사진, 텍스트 또는 압축 파일을 하나 선택하세요.";
             Btn("Selected").IsEnabled=n>0;Btn("Remove").IsEnabled=n>0;Btn("Save").IsEnabled=paths.Count>0;
             Visible("Empty",table.Items.Count==0);
             Text("Empty").Text=mode==2?"압축할 파일과 폴더를 추가하거나 여기에 끌어 놓으세요.":Searching?"검색 결과가 없습니다.":currentFolder!=null && currentFolder.Parent!=null?"빈 폴더입니다.":"빈 압축 파일입니다.";
@@ -292,12 +300,13 @@ namespace Moa {
             }
             return Prompt.Unlock(Window,vault,file,retry,batchRunning?new Action(()=>stopBatch=true):null);
         }
-        internal async Task<bool> Run(string caption,Action<Job> work,string password,Action<string> success,string file=null,bool needs=false,BatchRow row=null) {
+        internal async Task<bool> Run(string caption,Action<Job> work,string password,Action<string> success,string file=null,bool needs=false,BatchRow row=null,string embeddedName=null) {
             if(active!=null) return false;
             PasswordChoice choice=null;
             while(!closing) {
                 if(needs) {
-                    choice=RequestPassword(file,!String.IsNullOrEmpty(password));
+                    choice=embeddedName==null?RequestPassword(file,!String.IsNullOrEmpty(password)):
+                        Prompt.InnerPassword(Window,embeddedName,!String.IsNullOrEmpty(password));
                     if(choice==null){
                         if(row!=null)row.Set(stopBatch?BatchState.Cancelled:BatchState.Skipped,"비밀번호 입력을 취소했습니다.");
                         return false;
@@ -322,7 +331,7 @@ namespace Moa {
                 timer.Start();
                 try {
                     await Task.Run(()=>work(job));
-                } catch(NeedPassword ex) {if(file!=null) retry=true; else {Error(ex.Message);return false;}}
+                } catch(NeedPassword ex) {if(file!=null || embeddedName!=null) retry=true; else {Error(ex.Message);return false;}}
                   catch(OperationCanceledException){
                       string message=job.Output.HasPublished?"작업을 취소했습니다. 이미 저장된 항목은 유지됩니다.":"작업을 취소했습니다.";
                       if(row!=null){stopBatch=true;row.Set(BatchState.Cancelled,message);}
@@ -461,14 +470,15 @@ namespace Moa {
         Task<bool> OpenArchive(string file) {
             return Browse(file,null,false);
         }
-        async void Extract(bool selected,bool test) {
-            var ids=archive.Expand(selected?table.SelectedItems.Cast<Entry>():null);
+        async void Extract(bool selected,bool test,Entry only=null) {
+            var ids=only!=null?new[]{only.Id}:archive.Expand(selected?table.SelectedItems.Cast<Entry>():null);
             UnpackRequest request=null;
             string result=null;
             if(!test) {
                 long total=ids.Sum(i=>Math.Max(0,archive.Items[(int)i].Size));
                 string summary=ids.Length+"개 항목  ·  "+(ids.Any(i=>archive.Items[(int)i].Size<0)?"크기 미상":Entry.Bytes(total));
-                request=Prompt.Destination(Window,archive.FileName,summary,defaults);
+                if(only!=null)summary=only.Name+"   ·   "+Entry.Bytes(only.Size);
+                request=Prompt.Destination(Window,archive.DisplayPath,summary,defaults);
                 if(request==null)return;
             }
             string password=secret;
@@ -481,7 +491,7 @@ namespace Moa {
                 secret=p;
                 if(test) {MessageBox.Show(Window,"무결성 검사를 통과했습니다.\n검사한 항목 "+ids.Length+"개","모아집",MessageBoxButton.OK,MessageBoxImage.Information);return;}
                 CompletedExtraction(result,plan,request.Open,true);
-            },archive.FileName,needs);
+            },archive.FileName,needs,null,archive.InnerName);
         }
         async void Save() {
             string pass=C<PasswordBox>("Pass").Password;
@@ -519,7 +529,7 @@ namespace Moa {
                 result=Archive.Open(file,j);
                 index=ArchiveFolder.Build(result,j.Token);
             },password,p=>{
-                archive=result;rootFolder=index;secret=String.IsNullOrEmpty(p)?null:p;Switch(1);
+                containers.Clear();archive=result;rootFolder=index;secret=String.IsNullOrEmpty(p)?null:p;Switch(1);
                 if(created)Text("Status").Text="압축 완료    "+archive.FileName;
             },created?null:file);
         }

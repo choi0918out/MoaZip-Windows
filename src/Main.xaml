@@ -347,7 +347,7 @@
     </Grid>
     <Grid Name="Work" Visibility="Collapsed">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <DockPanel Margin="0,0,0,13">
+     <DockPanel Name="TitleBar" Margin="0,0,0,13">
       <StackPanel DockPanel.Dock="Right" Name="EncodingBar" Orientation="Horizontal" Margin="12,0,0,0" Visibility="Collapsed">
        <TextBlock Text="파일명 인코딩" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/>
        <Button Name="CodePage" Height="36" Padding="12,0" ToolTipService.ShowOnDisabled="True">
@@ -357,10 +357,11 @@
         </StackPanel>
        </Button>
       </StackPanel>
+      <Button Name="OuterArchive" Height="34" Content="← 바깥 파일" Visibility="Collapsed" Padding="10,0" Margin="0,0,10,0" ToolTip="바깥 압축 파일로 돌아가기  Alt+←"/>
       <Border Name="Tag" CornerRadius="6" Background="{DynamicResource Soft}" Padding="10,5" Margin="0,0,12,0"><TextBlock Name="Type" FontWeight="Bold" Foreground="{DynamicResource AccentText}" VerticalAlignment="Center"/></Border>
       <TextBlock Name="Heading" FontSize="21" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
      </DockPanel>
-     <Grid Grid.Row="1" Margin="0,0,0,12">
+     <Grid Name="FileCommands" Grid.Row="1" Margin="0,0,0,12">
       <DockPanel Name="ReadBar" LastChildFill="False">
        <Border DockPanel.Dock="Right" CornerRadius="8" Background="{DynamicResource Surface}" BorderThickness="1" BorderBrush="{DynamicResource Line}" Width="218">
         <DockPanel Margin="12,0,4,0"><TextBlock Text="&#xE721;" Style="{StaticResource Icon}" Foreground="{DynamicResource Muted}"/>
@@ -383,13 +384,16 @@
        <Button Name="UseSaved" Content="저장한 비밀번호 사용" Margin="8,0,0,0"/>
       </StackPanel>
      </Grid>
-     <DockPanel Grid.Row="2">
+     <DockPanel Name="BrowserBody" Grid.Row="2">
       <DockPanel DockPanel.Dock="Top" Name="Navigation" Margin="0,0,0,9" Height="34">
        <Button DockPanel.Dock="Right" Name="ViewMode" Height="34" Padding="11,0" Margin="10,0,0,0">
         <StackPanel Orientation="Horizontal">
          <TextBlock Name="ViewIcon" Style="{StaticResource Icon}" Text="&#xEA37;" FontSize="14"/>
          <TextBlock Name="ViewLabel" Text="전체 목록" FontSize="13"/>
         </StackPanel>
+       </Button>
+       <Button Name="PreviewItem" ToolTipService.ShowOnDisabled="True" DockPanel.Dock="Right" Height="34" Padding="10,0" Margin="8,0,0,0" ToolTip="파일 미리보기 또는 내부 압축 파일 열기  Space">
+        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7B3;" Style="{StaticResource Icon}" FontSize="14"/><TextBlock Text="미리보기" FontSize="13"/></StackPanel>
        </Button>
        <Button Name="UpFolder" Height="34" Width="36" Padding="0" Margin="0,0,7,0" ToolTip="상위 폴더  Alt+↑" AutomationProperties.Name="상위 폴더">
         <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74A;"/>
@@ -461,6 +465,34 @@
        </StackPanel>
       </Border>
       <Button Name="Save" Grid.Column="5" Style="{StaticResource Primary}" Content="압축하기" VerticalAlignment="Bottom" Width="116" Height="40" FontSize="15"/>
+     </Grid>
+     <Grid Grid.RowSpan="4" Name="PreviewPane" Background="{DynamicResource Page}" Visibility="Collapsed">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <DockPanel Margin="0,0,0,12">
+       <Button Name="ExitPreview" Content="← 목록" ToolTip="목록으로 돌아가기  Esc" Height="35" Padding="12,0"/>
+       <Button Name="SavePreview" DockPanel.Dock="Right" Content="이 파일 풀기" Style="{StaticResource Primary}" Height="35" Padding="14,0" Margin="10,0,0,0"/>
+       <TextBlock Name="PreviewTitle" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="14,0,0,0"/>
+      </DockPanel>
+      <Border Grid.Row="1" Background="{DynamicResource Surface}" BorderThickness="1" BorderBrush="{DynamicResource Line}" CornerRadius="9" Padding="4">
+       <Grid>
+        <ScrollViewer Name="PictureScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Focusable="False">
+         <Image Name="Photo" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+        </ScrollViewer>
+        <TextBox Name="DocumentText" Style="{x:Null}" Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" SelectionBrush="{DynamicResource Accent}" Height="Auto" VerticalAlignment="Stretch" IsReadOnly="True" IsUndoEnabled="False" AcceptsReturn="True" BorderThickness="0" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Padding="15" FontFamily="Consolas, Malgun Gothic" FontSize="15"/>
+       </Grid>
+      </Border>
+      <DockPanel Grid.Row="2" Margin="0,11,0,0" Height="35">
+       <StackPanel Name="ZoomTools" DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button Name="FitPhoto" Height="34" Padding="10,0" Content="화면 맞춤"/>
+        <Button Name="Smaller" Margin="6,0,0,0" Height="34" Width="34" Padding="0" Content="−" AutomationProperties.Name="축소"/>
+        <Button Name="ActualSize" Height="34" Width="63" Padding="0" Style="{StaticResource Bare}" ToolTip="원본 크기"/>
+        <Button Name="Larger" Height="34" Width="34" Padding="0" Content="+" AutomationProperties.Name="확대"/>
+       </StackPanel>
+       <Button Name="PreviousItem" Content="‹  이전" ToolTip="이전 파일  ←" Height="34" Padding="12,0"/>
+       <TextBlock Name="ItemNumber" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="12,0"/>
+       <Button Name="NextItem" Content="다음  ›" ToolTip="다음 파일  →" Height="34" Padding="12,0"/>
+       <TextBlock Name="FileDetails" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="16,0"/>
+      </DockPanel>
      </Grid>
     </Grid>
    </Grid>

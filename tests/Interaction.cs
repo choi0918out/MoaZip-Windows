@@ -207,6 +207,32 @@ class Interaction {
             app.Switch(0);
             Archive.Create(new[]{txt},root+"\\보호.7z",1,new Job{Secret="암호"});
             var table=(DataGrid)w.FindName("List");
+            var container=Path.Combine(root,"바깥.zip");
+            Archive.Create(new[]{Path.Combine(root,"보호.7z")},container,1,new Job());
+            app.Open(container);Wait(()=>table.Items.Count==1);
+            var innerPrompt=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
+            innerPrompt.Tick+=delegate {
+                var d=Application.Current.Windows.OfType<Window>().FirstOrDefault(x=>x.Owner==w);
+                if(d==null)return;
+                innerPrompt.Stop();
+                var panel=(StackPanel)d.Content;
+                panel.Children.OfType<PasswordBox>().Single().Password="암호";
+                Click(panel.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Last());
+            };
+            innerPrompt.Start();
+            app.OpenRow((Entry)table.Items[0]);
+            Wait(()=>((Button)w.FindName("OuterArchive")).Visibility==Visibility.Visible);
+            app.OpenRow((Entry)table.Items[0]);
+            Wait(()=>((TextBox)w.FindName("DocumentText")).Text=="UI test");
+            NextDialog(b=>{
+                if(b.Children.OfType<TextBox>().Last().Text!="보호")throw new Exception("Wrong preview output");
+            },true);
+            Click((Button)w.FindName("SavePreview"));
+            Click((Button)w.FindName("ExitPreview"));
+            Click((Button)w.FindName("OuterArchive"));
+            if(vault.Read().Items.Count!=0 || table.SelectedItem==null)throw new Exception("Nested password state");
+            app.Switch(0);
+            Console.WriteLine("Protected inner archive, preview, destination and return PASS");
             NextDialog(b=>{});
             Click((Button)w.FindName("Help"));
             app.Receive(new[]{root+"\\보호.7z"});

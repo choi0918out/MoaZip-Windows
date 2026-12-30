@@ -68,7 +68,48 @@ class QuickTest {
         Check(!Directory.EnumerateFileSystemEntries(target,".moa-*").Any(),"Cleanup on cancel/failure");
         Console.WriteLine("Defaults, skip, merge, replace, ask, cancel, read-only, source and volume protection PASS");
     }
+    static void CheckPreview(string root) {
+        var dir=Directory.CreateDirectory(Path.Combine(root,"preview")).FullName;
+        var text=Path.Combine(dir,"노트.txt");
+        string sample=String.Concat(Enumerable.Repeat("일정표 테스트\n",50000));
+        File.WriteAllText(text,sample);
+        var empty=Path.Combine(dir,"빈 파일.txt");File.WriteAllText(empty,"");
+        var binary=Path.Combine(dir,"파일.exe");
+        File.WriteAllText(binary,"never execute");
+        foreach(string suffix in new[]{"zip","7z","tar","tar.zst","tar.lz4","aes.zip","aes.7z"}) {
+            var file=Path.Combine(dir,"검사."+suffix);
+            string key=suffix.StartsWith("aes")?"sample-only":null;
+            Archive.Create(new[]{text,empty,binary},file,1,new Job{Secret=key});
+            var a=Archive.Open(file,new Job{Secret=key});
+            var item=a.Items.Single(x=>x.Name=="노트.txt");
+            var data=a.PreviewBytes(item,new Job{Secret=key});
+            Check(PreviewData.Decode(item,data).Body==sample,"Preview decode "+suffix);
+            Check(a.PreviewBytes(a.Items.Single(x=>x.Size==0),new Job{Secret=key}).Length==0,"Empty preview");
+            Check(PreviewData.Kind(a.Items.Single(x=>x.Name=="파일.exe"))==PreviewKind.None,"Executable preview");
+            if(key!=null) {
+                try {a.PreviewBytes(item,new Job{Secret="wrong"});throw new Exception("Wrong password accepted");}
+                catch(NeedPassword){}
+            }
+            if(suffix=="tar.zst" || suffix=="tar.lz4")continue;
+            var outer=Path.Combine(dir,"묶음-"+suffix+".zip");
+            Archive.Create(new[]{file},outer,1,new Job());
+            var container=Archive.Open(outer,new Job());
+            var member=container.Items.Single();
+            var inner=container.OpenInside(member,container.PreviewBytes(member,new Job()),new Job{Secret=key});
+            Check(inner.FileName==outer && inner.InnerName==member.Name,"Source identity");
+            var chosen=inner.Items.Single(x=>x.Name=="노트.txt");
+            Check(inner.PreviewBytes(chosen,new Job{Secret=key}).SequenceEqual(data),"Inner preview "+suffix);
+            string output=inner.Extract(Path.Combine(dir,"해제-"+suffix),new[]{chosen.Id},new Job{Secret=key});
+            Check(Directory.GetFiles(output).Length==1 && File.ReadAllText(Path.Combine(output,"노트.txt"))==sample,"Inner extraction");
+        }
+        var cp=new Entry{Relative="한글.txt"};
+        Check(PreviewData.Decode(cp,System.Text.Encoding.GetEncoding(949).GetBytes("한글")).Body=="한글","CP949");
+        try {PreviewData.Check(new Entry{Relative="huge.zip",Size=65L*1024*1024});throw new Exception("Large preview accepted");}
+        catch(IOException){}
+        Console.WriteLine("Memory preview, inner ZIP, 7Z, TAR, AES, empty, CP949, ZST, LZ4, selected output PASS");
+    }
     static void Run(string root) {
+        CheckPreview(root);
         CheckConflicts(root);
         string source=Directory.CreateDirectory(Path.Combine(root,"원본")).FullName;
         string folder=Directory.CreateDirectory(Path.Combine(source,"사진 모음")).FullName;

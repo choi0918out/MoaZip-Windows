@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
-$dist = "dist\2.2\MoaZip"
+$dist = "dist\2.3\MoaZip"
 New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
 $files = @{
   '7z.dll' = '500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E'
@@ -16,7 +16,7 @@ foreach($name in $files.Keys) {
 $flags = @('/nologo','/platform:x64','/codepage:65001','/optimize+','/warnaserror+','/r:System.Security.dll')
 $wpf = @("/r:$net\WPF\PresentationCore.dll","/r:$net\WPF\PresentationFramework.dll","/r:$net\WPF\WindowsBase.dll","/r:System.Drawing.dll","/r:System.Windows.Forms.dll","/r:System.Xaml.dll")
 $core = @('src\SevenZip.cs','src\Archive.cs','src\OutputPlan.cs','src\Volumes.cs','src\RustZip.cs','src\ZipNames.cs','src\Performance.cs','src\Storage.cs','src\Transfer.cs')
-$app = $core + @('src\App.cs','src\Navigation.cs','src\Theme.cs','src\Preferences.cs','src\OperationDefaults.cs','src\Extraction.cs','/resource:src\Preferences.xaml,Preferences.xaml','src\Batch.cs','src\Associations.cs','src\Formats.cs','src\Explorer.cs','src\ExplorerDialog.cs','src\Dialogs.cs','src\Vault.cs','src\VaultDialogs.cs','/resource:src\Main.xaml,Main.xaml')
+$app = $core + @('src\App.cs','src\Navigation.cs','src\Preview.cs','src\Theme.cs','src\Preferences.cs','src\OperationDefaults.cs','src\Extraction.cs','/resource:src\Preferences.xaml,Preferences.xaml','src\Batch.cs','src\Associations.cs','src\Formats.cs','src\Explorer.cs','src\ExplorerDialog.cs','src\Dialogs.cs','src\Vault.cs','src\VaultDialogs.cs','/resource:src\Main.xaml,Main.xaml')
 function Assert-ProcessExit {
     if ($LASTEXITCODE -ne 0) {throw "Process failed with exit code $LASTEXITCODE"}
 }
@@ -94,6 +94,6 @@ foreach($pkg in $meta.packages) {
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot "$dist\licenses\Rust-dependencies.txt"),$credits.ToString())
 $sysroot=(& rustc --print sysroot)
 Copy-Item -LiteralPath "$sysroot\share\doc\rust\COPYRIGHT-library.html" -Destination "$dist\licenses" -Force
-Compress-Archive -LiteralPath $dist -DestinationPath "dist\MoaZip-2.2-win-x64.zip" -Force
-Get-FileHash -LiteralPath "dist\MoaZip-2.2-win-x64.zip" | Format-List
+Compress-Archive -LiteralPath $dist -DestinationPath "dist\MoaZip-2.3-win-x64.zip" -Force
+Get-FileHash -LiteralPath "dist\MoaZip-2.3-win-x64.zip" | Format-List
 

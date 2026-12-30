@@ -170,6 +170,7 @@ struct Scan<'a, W> {
     index: usize,
     completed: usize,
     target: String,
+    preview: bool,
     wanted: Option<HashMap<usize, Selected>>,
     buf: Vec<u8>,
 }
@@ -220,6 +221,9 @@ impl<W: Write> Scan<'_, W> {
                 .ok_or("크기 범위를 초과했습니다.")?;
             if expected.is_some_and(|limit| n > limit) {
                 return Err("예상 크기를 초과했습니다.".into());
+            }
+            if self.preview && selection.is_some() {
+                preview_chunk(self.w, &self.buf[..len])?;
             }
             if let Some(f) = &mut out {
                 f.write_all(&self.buf[..len])?;
@@ -355,9 +359,12 @@ pub(super) fn run(
     }
     let (target, wanted, buffer) = match action {
         2 => (String::new(), None, BUFFER),
-        3 => {
+        3 | 4 => {
             let limits = Limits::read(r)?;
             let (target, items) = selection(r)?;
+            if action == 4 {
+                check_preview(&target, &items)?;
+            }
             let mut wanted = HashMap::new();
             for item in items {
                 if wanted.insert(item.id, item).is_some() {
@@ -392,6 +399,7 @@ pub(super) fn run(
         index: 0,
         completed: 0,
         target,
+        preview: action == 4,
         wanted,
         buf: vec![0; buffer],
     };
@@ -423,6 +431,7 @@ mod tests {
             index: 0,
             completed: 0,
             target: String::new(),
+            preview: false,
             wanted: None,
             buf: vec![0; 4096],
         };

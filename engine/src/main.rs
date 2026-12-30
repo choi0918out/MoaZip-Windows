@@ -465,10 +465,33 @@ fn selection(r: &mut impl Read) -> Result<(String, Vec<Selected>)> {
     }
     Ok((target, selected))
 }
-fn unpack(r: &mut impl Read, w: &mut impl Write, zip: Reader, path: &Path) -> Result<()> {
+// A preview has one bounded, in-memory destination. Data is only shown after
+// the final success record (including the end-of-stream checksum check).
+fn check_preview(target: &str, items: &[Selected]) -> Result<()> {
+    if !target.is_empty() || items.len() != 1 || items[0].folder || items[0].size > 64 * MIB {
+        return Err("미리보기 범위를 확인해 주세요.".into());
+    }
+    Ok(())
+}
+fn preview_chunk(w: &mut impl Write, data: &[u8]) -> Result<()> {
+    w.write_all(&[8])?;
+    w.write_all(&(data.len() as u32).to_le_bytes())?;
+    w.write_all(data)?;
+    Ok(())
+}
+fn unpack(
+    r: &mut impl Read,
+    w: &mut impl Write,
+    zip: Reader,
+    path: &Path,
+    preview: bool,
+) -> Result<()> {
     let limits = Limits::read(r)?;
     let page = u32_in(r)?;
     let (target, selected) = selection(r)?;
+    if preview {
+        check_preview(&target, &selected)?;
+    }
     let root = Path::new(&target);
     if zip.has_duplicate_names() {
         return Err("중복된 ZIP 항목입니다.".into());
@@ -484,7 +507,11 @@ fn unpack(r: &mut impl Read, w: &mut impl Write, zip: Reader, path: &Path) -> Re
     // Share the parsed directory, but never a seek cursor. The original file
     // remains read-locked until every scoped worker releases its own handle.
     thread::scope(|scope| -> Result<()> {
-        let (tx, rx) = mpsc::sync_channel::<(usize, u64, bool)>(128);
+        let (tx, rx) = mpsc::sync_channel::<(usize, u64, bool, Option<Vec<u8>>)>(if preview {
+            2
+        } else {
+            128
+        });
         let mut workers = Vec::new();
         for _ in 0..threads {
             let tx = tx.clone();
@@ -535,15 +562,20 @@ fn unpack(r: &mut impl Read, w: &mut impl Write, zip: Reader, path: &Path) -> Re
                             if let Some(f) = out.as_mut() {
                                 f.write_all(&buf[..n])?;
                             }
-                            if read - sent >= MIB && read < s.size {
-                                tx.send((index, read - sent, false))?;
+                            if preview || (read - sent >= MIB && read < s.size) {
+                                tx.send((
+                                    index,
+                                    read - sent,
+                                    false,
+                                    preview.then(|| buf[..n].to_vec()),
+                                ))?;
                                 sent = read;
                             }
                         }
                         if read != s.size {
                             return Err("압축 해제 크기가 다릅니다.".into());
                         }
-                        tx.send((index, read - sent, true))?;
+                        tx.send((index, read - sent, true, None))?;
                     }
                     Ok(())
                 })();
@@ -556,7 +588,10 @@ fn unpack(r: &mut impl Read, w: &mut impl Write, zip: Reader, path: &Path) -> Re
         drop(tx);
         let mut done = 0;
         let mut complete = 0;
-        for (index, bytes, finished) in rx {
+        for (index, bytes, finished, data) in rx {
+            if let Some(chunk) = data {
+                preview_chunk(w, &chunk)?;
+            }
             done += bytes;
             if finished {
                 complete += 1;
@@ -590,7 +625,7 @@ fn run() -> Result<()> {
     } else {
         match action {
             1 => pack(&mut r, &mut w, &path)?,
-            2 | 3 => {
+            2..=4 => {
                 let f = OpenOptions::new().read(true).share_mode(1).open(&path)?;
                 let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, f))?;
                 if action == 2 {
@@ -601,7 +636,7 @@ fn run() -> Result<()> {
                         return Ok(());
                     }
                 } else {
-                    unpack(&mut r, &mut w, zip, &path)?;
+                    unpack(&mut r, &mut w, zip, &path, action == 4)?;
                 }
             }
             _ => return Err("지원하지 않는 작업입니다.".into()),

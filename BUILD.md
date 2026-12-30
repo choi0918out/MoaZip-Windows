@@ -18,12 +18,18 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 .\build.ps1 -Test
 ~~~
 
-- 빌드 스크립트는 vendor의 공식 파일 해시를 확인하고 WPF 아이콘을 만든 뒤 C# 컴파일러로 빌드합니다. 결과는 dist\2.2\MoaZip\MoaZip.exe 및 dist\MoaZip-2.2-win-x64.zip입니다. 테스트를 생략하려면 -Test를 빼세요.
+- 빌드 스크립트는 vendor의 공식 파일 해시를 확인하고 WPF 아이콘을 만든 뒤 C# 컴파일러로 빌드합니다. 결과는 dist\2.3\MoaZip\MoaZip.exe 및 dist\MoaZip-2.3-win-x64.zip입니다. 테스트를 생략하려면 -Test를 빼세요.
 - src\SevenZip.cs는 7z.dll과 연결하는 x64 COM 인터페이스입니다. Archive.cs와 Volumes.cs가 파일 처리를, Main.xaml, App.cs, Dialogs.cs가 화면과 작업 흐름을 담당합니다.
 - tests\Smoke.cs는 파일 비교, 비밀번호, 외부 7-Zip 호환성, 분할 파일 누락, 취소, 인터넷 출처 표시 및 손상된 파일 처리를 시험합니다. 출처 표시 시험에는 NTFS가 필요합니다. makecab.exe가 있으면 CAB 시험도 수행합니다.
 - RAR 시험은 선택 사항입니다. [SharpCompress 공개 테스트 자료](https://github.com/adamhathcock/sharpcompress/tree/master/tests/TestArchives/Archives) 중 Rar.comment.rar와 Rar5.rar를 각각 build\sample.rar, build\sample5.rar로 저장한 경우 실행합니다. 자료는 재배포 ZIP에서 제외했습니다. 파일 내용 중 텍스트 항목만 디스크에 풀고 크기를 검사합니다.
 - tests\Render.cs는 첫 화면, 새 압축, 파일 목록을 build 폴더에 PNG로 렌더링하고 검색을 확인합니다. 일반 ZIP을 만든 후 화면에 Rust 엔진 표시가 나오는지 확인합니다.
 - 대화상자 테스트는 데스크톱 세션에서 .\build\Interaction.exe로 따로 실행하세요. 도움말과 비밀번호 입력, 선택 풀기 위치 대화상자를 자동으로 열고 닫습니다.
+
+## 2.3 미리보기와 내부 압축 파일
+
+- src\Preview.cs에서 미리보기 형식과 크기를 확인합니다. src\Archive.cs의 PreviewBytes는 항목 한 개만 메모리로 읽습니다. Rust 작업 4는 선택 한 개와 빈 출력 경로만 허용합니다. 응답 8은 길이와 파일 조각이며 성공 응답 3이 오기 전에는 표시하지 않습니다. 앱과 엔진을 함께 교체하세요.
+- 내부 압축 파일은 7-Zip으로 메모리에서 엽니다. 저장 위치를 제안할 때는 내부 이름을 사용하고 인터넷 출처 표시와 원본 보호에는 실제 바깥 파일 경로를 사용합니다.
+- QuickTest는 ZIP, 7Z, TAR, AES, TAR.ZST, TAR.LZ4, 빈 항목, 한글과 내부 선택 풀기를 확인합니다. Render는 더블클릭 이벤트, 이미지 배율, 텍스트 영역, 검색 복귀를 검사합니다. Interaction은 내부 7Z 비밀번호 입력, 문서 보기, 저장 대화상자 취소를 확인합니다.
 
 ## 2.2 폴더 탐색
 

@@ -98,13 +98,15 @@ namespace Moa {
         internal bool OpenRow(Entry item) {
             if(mode!=1 || active!=null || item==null)return false;
             if(item.Folder)Navigate(rootFolder.Find(item.Relative));
-            else if(Searching || flatList)Navigate(rootFolder.Find(item.Parent),item);
-            else return false;
+            else if(PreviewData.Kind(item)!=PreviewKind.None)OpenPreview(item);
+            else Extract(true,false,item);
             return true;
         }
+        internal void Reveal(Entry item) {Navigate(rootFolder.Find(item.Parent),item);}
         void UpFolder() {
             if(Searching || flatList){Navigate(currentFolder);return;}
             if(currentFolder.Parent!=null)Navigate(currentFolder.Parent,null,false,currentFolder.Name);
+            else if(containers.Count>0)ReturnOutside();
         }
         bool NavigationKey(KeyEventArgs e) {
             if(mode!=1)return false;
@@ -137,7 +139,7 @@ namespace Moa {
             table.ItemsSource=global?archive.Items:currentFolder.Rows();
             table.Items.Filter=Searching?(Predicate<object>)(x=>((Entry)x).Relative.IndexOf(key,StringComparison.OrdinalIgnoreCase)>=0):null;
             foreach(var column in table.Columns)column.SortDirection=null;
-            Btn("UpFolder").IsEnabled=global || currentFolder.Parent!=null;
+            Btn("UpFolder").IsEnabled=global || currentFolder.Parent!=null || containers.Count>0;
             Btn("UpFolder").ToolTip=global?"폴더 보기로 돌아가기":"상위 폴더  Alt+↑";
             Text("ViewIcon").Text=global?"\uE8FD":"\uEA37";
             Text("ViewLabel").Text=global?"폴더 보기":"전체 목록";
@@ -164,7 +166,7 @@ namespace Moa {
                 FontSize=10,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(1,0,1,0)};
             arrow.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             bar.Children.Add(arrow);
-            var label=new TextBlock{Text=name,MaxWidth=name=="…"?20:122,FontSize=13,TextTrimming=TextTrimming.CharacterEllipsis};
+            var label=new TextBlock{Text=name,MaxWidth=name=="…"?20:88,FontSize=13,TextTrimming=TextTrimming.CharacterEllipsis};
             if(folder==null || folder==currentFolder) {
                 label.SetResourceReference(TextBlock.ForegroundProperty,"AccentText");
                 label.FontWeight=FontWeights.SemiBold;

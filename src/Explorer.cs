@@ -181,7 +181,7 @@ namespace Moa {
             },secret,p=>{
                 secret=p;
                 CompletedExtraction(result,plan,defaults.OpenAfter(true),false);
-            },current.FileName,needs);
+            },current.FileName,needs,null,current.InnerName);
         }
         internal async void Start(string[] args) {
             if(args.Length==0 || args[0]!="--explorer"){Receive(args);return;}

@@ -45,7 +45,7 @@ namespace Moa {
         static void Stop(Process p) {
             try {if(!p.HasExited) p.Kill();} catch(InvalidOperationException){} catch(System.ComponentModel.Win32Exception){}
         }
-        static bool Run(int mode,string path,List<Entry> items,Job job,Action<BinaryWriter> send,int codec,ZipNames names=null) {
+        static bool Run(int mode,string path,List<Entry> items,Job job,Action<BinaryWriter> send,int codec,ZipNames names=null,MemoryStream preview=null) {
             job.Token.ThrowIfCancellationRequested();
             long total=codec!=0 && mode!=1?new FileInfo(path).Length:items.Sum(e=>e.Size);
             var seen=codec!=0 && mode==2?new HashSet<string>(StringComparer.OrdinalIgnoreCase):null;
@@ -63,7 +63,7 @@ namespace Moa {
                             job.Meter.Record(0,total,"목록을 읽고 있습니다.",0);
                         }
                         if(mode!=2){
-                            var plan=job.Configure(codec==0?items.Count(e=>!e.Folder):1,mode==3,items.Count,Engine(codec));
+                            var plan=job.Configure(codec==0?items.Count(e=>!e.Folder):1,mode>=3,items.Count,Engine(codec));
                             if(job.Meter!=null)job.Meter.Record(0,total,null,0);
                             w.Write(plan.Threads);w.Write(plan.MemoryMB);
                             bool sequential=job.Settings.Mode==Speed.Auto && job.Route.Kind==Medium.Hdd;
@@ -78,7 +78,14 @@ namespace Moa {
 #if BENCHMARK
                             if(tag==2) ZipBenchmark.Sample(p);
 #endif
-                            if(tag==5 && mode==2 && names!=null) {
+                            if(tag==8 && mode==4 && preview!=null) {
+                                int count=r.ReadInt32();
+                                if(count<=0 || count>524288 || count>items[0].Size-preview.Position)
+                                    throw new InvalidDataException("미리보기 데이터의 크기가 올바르지 않습니다.");
+                                byte[] bytes=r.ReadBytes(count);
+                                if(bytes.Length!=count)throw new EndOfStreamException();
+                                preview.Write(bytes,0,count);
+                            } else if(tag==5 && mode==2 && names!=null) {
                                 names.Receive(r);
                             } else if(tag==1 && mode==2) {
                                 var item=Next(r,(uint)items.Count,codec,total);
@@ -136,15 +143,15 @@ namespace Moa {
                 }
             },codec);
         }
-        internal static void Extract(string file,string stage,List<Entry> items,Job job,int page,int codec=0) {
-            Run(3,file,items,job,w=>{
+        internal static void Extract(string file,string stage,List<Entry> items,Job job,int page,int codec=0,MemoryStream preview=null) {
+            Run(preview==null?3:4,file,items,job,w=>{
                 if(codec==0)w.Write(page);Put(w,stage??"");w.Write(items.Count);
                 foreach(var e in items) {
                     job.Token.ThrowIfCancellationRequested();
                     if(stage!=null) Archive.SafePath(stage,e.Relative);
                     w.Write(e.Id);Put(w,e.Relative.Replace('\\','/'));w.Write(e.Size);w.Write(e.Crc);w.Write(e.Folder?1:0);
                 }
-            },codec);
+            },codec,null,preview);
             if(stage==null)return;
             string zone=Archive.ReadZone(file);
             foreach(var e in items) {
