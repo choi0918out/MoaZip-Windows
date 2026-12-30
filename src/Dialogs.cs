@@ -132,8 +132,8 @@ namespace Moa {
             return p.Show(delegate{next.Save(path);return true;},true)?next:current;
         }
         public static void Help(Window parent) {
-            var p=new Prompt(parent,"모아집   2.6","닫기");
-            p.Note("Alt + Home    처음 화면으로 돌아가기\nCtrl + Shift + ,    화면·파일 목록·압축 설정\nCtrl + Shift + E    탐색기 연동 설정\nCtrl + O    압축 파일 열기\nCtrl + B    일괄 풀기\nCtrl + N    새로 압축하기\nCtrl + ,    성능 설정\nCtrl + P    비밀번호 관리\nCtrl + E    ZIP 파일명 인코딩 선택\nCtrl + F    압축 파일 안에서 검색\nCtrl + A    목록 전체 선택\nDelete      압축할 목록에서 선택한 항목 빼기");
+            var p=new Prompt(parent,"모아집   2.7","닫기");
+            p.Note("Alt + Home    처음 화면으로 돌아가기\nCtrl + Shift + ,    화면·파일 목록·압축 설정\nCtrl + Shift + E    탐색기 연동 설정\nCtrl + O    압축 파일 열기\nCtrl + B    일괄 풀기\nCtrl + N    새로 압축하기\nCtrl + ,    성능 설정\nCtrl + P    비밀번호 관리\nCtrl + E    ZIP 파일명 인코딩 선택\nCtrl + F    압축 파일 안에서 검색\nCtrl + A    목록 전체 선택\nInsert / Ctrl + Insert    파일 / 폴더 추가 (일반 ZIP·7Z)\nDelete      압축 파일에서 삭제 또는 새 압축 목록에서 빼기");
             p.Note("더블클릭 또는 Enter로 폴더를 열고, Alt + ↑ 또는 목록에서 Backspace로 상위 폴더로 이동합니다. 검색 결과에서 Ctrl + Enter로 원래 위치를 찾습니다.");
             p.Note("사진, 텍스트, 내부 압축 파일은 더블클릭으로 미리 봅니다. Esc로 목록에, Alt + ←로 바깥 압축 파일에 돌아갑니다. 다른 형식은 저장 위치를 먼저 묻습니다.");
             p.Note("설정 → 기본 앱 설정에서 압축 파일 연결을 시작합니다. 파일 목록에서 탐색기형과 Windows 아이콘을 선택할 수 있습니다.");
@@ -142,7 +142,7 @@ namespace Moa {
             p.Note("작업 창에서 처리 속도와 남은 시간, 저장장치 종류를 확인할 수 있습니다. 자동 모드는 저장장치에 따라 스레드 수를 조절합니다.");
             p.Note("ZIP은 호환성, Zstandard는 용량, LZ4는 속도를 고려할 때 권장합니다. Zstandard와 LZ4는 단일 파일을 압축하거나 여러 항목을 TAR로 묶습니다. 비밀번호와 분할은 지원하지 않습니다.");
             p.Note("7-Zip 26.06  © Igor Pavlov\nGNU LGPL 2.1 이상 · BSD · unRAR 제한 조건\n라이선스와 엔진 소스는 함께 제공된 licenses 폴더에서 확인할 수 있습니다.");
-            if(SystemParameters.WorkArea.Height<900) {
+            if(SystemParameters.WorkArea.Height<980) {
                 p.win.Content=null;
                 p.win.Content=new ScrollViewer{Content=p.body,MaxHeight=Math.Max(280,SystemParameters.WorkArea.Height-76),
                     VerticalScrollBarVisibility=ScrollBarVisibility.Auto};

@@ -99,9 +99,12 @@ namespace Moa {
         public void Password2(out int defined,out string s) { s=Secret; defined=String.IsNullOrEmpty(s)?0:1; }
         public void GetUpdateItemInfo(uint id,IntPtr data,IntPtr props,IntPtr old) {
             Token.ThrowIfCancellationRequested();
-            if(data!=IntPtr.Zero) Marshal.WriteInt32(data,1);
-            if(props!=IntPtr.Zero) Marshal.WriteInt32(props,1);
-            if(old!=IntPtr.Zero) Marshal.WriteInt32(old,-1);
+            // Existing entries keep their archive index so the writer can reuse compressed data.
+            var item=Items[(int)id];
+            bool reuse=item.Source==null;
+            if(data!=IntPtr.Zero) Marshal.WriteInt32(data,reuse?0:1);
+            if(props!=IntPtr.Zero) Marshal.WriteInt32(props,reuse?0:1);
+            if(old!=IntPtr.Zero) Marshal.WriteInt32(old,reuse?(int)item.Id:-1);
         }
         public void GetProperty(uint id,uint prop,out Prop v) {
             Entry e=Items[(int)id];
@@ -118,14 +121,14 @@ namespace Moa {
         public void GetStream(uint id,out IRead stream) {
             Entry e=Items[(int)id]; Item(e.Relative);
             stream=null;
-            if(e.Folder) return;
+            if(e.Folder || e.Source==null) return;
             try {
                 Archive.NoLink(e.Source);
                 var f=File.OpenRead(e.Source);
                 var reader=new Input(f,Token,true);
                 if(Meter!=null)reader.OnRead=n=>Interlocked.Add(ref bytesRead,n);
                 lock(inputs) inputs.Add(reader);
-                if(f.Length!=e.Size) throw new IOException("작업 중 파일 크기가 바뀌었습니다.\n"+e.Source);
+                if(f.Length!=e.Size || File.GetLastWriteTime(e.Source)!=e.Modified) throw new IOException("작업 중 파일이 바뀌었습니다.\n"+e.Source);
                 stream=new Sequential(reader);
             } catch(Exception ex) { Error=ex; throw; }
         }
@@ -196,10 +199,10 @@ namespace Moa {
         }
     }
     internal enum ExtractMode { Folder, Smart, Here }
-    public class Archive {
+    public partial class Archive {
         public const string Filter="압축 파일|*.zip;*.zst;*.zstd;*.tzst;*.lz4;*.7z;*.7z.001;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz;*.cab;*.iso;*.jar;*.zipx;*.apk;*.epub|모든 파일|*.*";
         // FileName always identifies the physical source, including for zone and overwrite protection.
-        public readonly string FileName;
+        public string FileName {get;private set;}
         byte[] embedded;
         internal string InnerName {get;private set;}
         internal string DisplayPath {get{return InnerName==null?FileName:Path.Combine(Path.GetDirectoryName(FileName),InnerName);}}
@@ -314,7 +317,7 @@ namespace Moa {
             if(Field(r,id,54)!=null || Field(r,id,90)!=null || (bool?)Field(r,id,63)==true ||
                (((long?)Field(r,id,9)??0)&1024)!=0 || (((long?)Field(r,id,53)??0)&0xF000)==0xA000)
                 throw new InvalidDataException("링크 또는 대체 데이터 스트림은 지원하지 않습니다.\n"+name);
-            return new Entry { Id=id,Relative=Validate(name),Folder=folder,Size=(long?)Field(r,id,7)??-1,
+            return new Entry { Id=id,Relative=Validate(name),Folder=folder,Crc=unchecked((uint)((long?)Field(r,id,19)??0)),Size=(long?)Field(r,id,7)??-1,
                 Packed=(long?)Field(r,id,8)??-1,Encrypted=(bool?)Field(r,id,15)??false,
                 Modified=(DateTime?)Field(r,id,12)??default(DateTime) };
         }
@@ -349,7 +352,7 @@ namespace Moa {
                             if(cb.Asked) throw new NeedPassword();
                             throw new InvalidDataException("압축 파일 헤더가 손상되었거나 일부 파일이 없습니다.");
                         }
-                        format=code; action(r); job.Asked|=cb.Asked; return;
+                        format=code; protectedHeader|=cb.Asked; action(r); job.Asked|=cb.Asked; return;
                     } finally { r.Close(); Marshal.FinalReleaseComObject(r); }
                 }
                 throw new InvalidDataException("파일을 열 수 없습니다. 압축 형식과 파일 손상 여부를 확인해 주세요.");

@@ -151,6 +151,55 @@ class Interaction {
         Console.WriteLine("Default pack, extract, save, cancel, reset and batch preset PASS");
         Console.WriteLine("Appearance preview, save, reset, shortcut, custom colors, cancel PASS");
     }
+    static void EditInteraction(App app,string root) {
+        var w=app.Window;
+        var table=(DataGrid)w.FindName("List");
+        string zip=Path.Combine(root,"여행 기록.zip");
+        string folder=Directory.CreateDirectory(Path.Combine(root,"예약 자료")).FullName;
+        string file=Path.Combine(folder,"일정.txt");
+        File.WriteAllText(file,"first");
+        Archive.Create(new[]{folder},zip,1,new Job());
+        var before=File.ReadAllBytes(zip);
+        File.WriteAllText(file,"second");
+        app.Open(zip);Wait(()=>table.Items.Count==1);
+        app.OpenRow((Entry)table.Items[0]);
+        bool responded=false;
+        Action<string,bool> answer=(name,cancel)=>{
+            responded=false;
+            var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
+            timer.Tick+=delegate{
+                var dialog=w.OwnedWindows.OfType<Window>().FirstOrDefault(d=>d.IsVisible && d.Content is StackPanel);
+                if(dialog==null)return;
+                timer.Stop();
+                var panel=(StackPanel)dialog.Content;
+                var rows=panel.Children.OfType<ListBox>().Single();
+                if(rows.Items.Count==0)throw new Exception("Empty edit list");
+                if(name!=null)Picture(panel,name);
+                var submit=panel.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Last();
+                if(name=="delete27" && submit.IsDefault)throw new Exception("Delete is default");
+                responded=true;
+                if(cancel)dialog.DialogResult=false;
+                else Click(submit);
+            };
+            timer.Start();
+        };
+        answer(null,true);
+        app.ReceiveDrop(new[]{file},table);
+        Wait(()=>responded && ((Border)w.FindName("Shade")).Visibility==Visibility.Collapsed);
+        if(!before.SequenceEqual(File.ReadAllBytes(zip)))throw new Exception("Cancel edit");
+        answer("confirm27",false);
+        var task=app.EditArchive("예약 자료",new[]{file},null);
+        Wait(()=>task.IsCompleted);
+        if(!task.Result || !responded || table.Items.Count!=2 || !table.Items.Cast<Entry>().Any(e=>e.Name=="일정 (2).txt"))
+            throw new Exception("Duplicate rename or folder refresh");
+        table.SelectAll();
+        answer("delete27",false);
+        Click((Button)w.FindName("EditDelete"));
+        Wait(()=>responded && table.Items.Count==0);
+        if(Archive.Open(zip,new Job()).Items.Count!=1 || File.ReadAllText(file)!="second")throw new Exception("Selection delete");
+        app.Switch(0);
+        Console.WriteLine("Edit cancellation, duplicate prompt, folder refresh, multi-delete and original files PASS");
+    }
     [STAThread] static int Main(){
         try {
             new Application();SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -160,6 +209,7 @@ class Interaction {
             w.ShowInTaskbar=false;w.ShowActivated=false;w.WindowState=WindowState.Minimized;w.Show();
             Directory.CreateDirectory(root);
             PreferencesTest(app,root);
+            EditInteraction(app,root);
             NextDialog(b=>{
                 var master=(CheckBox)b.Children.OfType<Border>().First().Child;
                 master.IsChecked=true;

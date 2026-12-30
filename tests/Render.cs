@@ -166,6 +166,7 @@ class Render {
                 RoutedEvent=Control.MouseDoubleClickEvent,Source=row});
             Wait(()=>table.Items.Count==3);
             Save(app,"inside23");
+            if(((Button)app.Window.FindName("EditAdd")).IsEnabled)throw new Exception("Nested editing");
             string extracted=Directory.CreateDirectory(Path.Combine(root,"꺼낸 파일")).FullName;
             var nestedDrop=app.ExtractDrop(app.BeginDrop(new[]{find("작업 메모.txt")}),extracted);
             Wait(()=>nestedDrop.IsCompleted);
@@ -236,7 +237,10 @@ class Render {
             var doc=entryByName("여행 메모.txt");
             if(doc.NativeIcon==null || entryByName("사진").NativeIcon==null || String.IsNullOrWhiteSpace(doc.KindLabel))throw new Exception("System icons");
             table.SelectedItem=doc;
-            Save(app,"explorer25");Save(app,"explorer25-small",true);
+            Save(app,"explorer27");
+            if(!((Button)w.FindName("BarEditAdd")).IsEnabled || !((Button)w.FindName("BarEditDelete")).IsEnabled ||
+                app.DropFolder((DataGridRow)table.ItemContainerGenerator.ContainerFromItem(entryByName("사진")))!="사진")
+                throw new Exception("Edit controls or drop folder");Save(app,"explorer27-small",true);
             if(table.GridLinesVisibility!=DataGridGridLinesVisibility.Vertical || table.RowHeight!=23 ||
                doc.SizeInBytes!=doc.Size.ToString("N0") || entryByName("사진").SizeInBytes!="" ||
                ((ListBoxItem)tree.ItemContainerGenerator.ContainerFromIndex(1)).ActualHeight!=23)
@@ -290,7 +294,7 @@ class Render {
             if(((Grid)w.FindName("ArchiveHeader")).Visibility!=Visibility.Visible)throw new Exception("Restore toolbar");
             Console.WriteLine("Marquee up, shrink, Ctrl, sweep, drag selection and preview PASS");
             app.appearance.SystemIcons=false;app.appearance.Apply(w);app.ApplyFileLayout();
-            Save(app,"explorer25-moa",true);
+            Save(app,"explorer27-moa",true);
             app.appearance.SystemIcons=true;app.appearance.Apply(w);app.ApplyFileLayout();
             var panels=(Grid)w.FindName("FilePanes");
             if(panels.ColumnDefinitions[0].ActualWidth<115 || panels.ColumnDefinitions[4].ActualWidth!=0)throw new Exception("Explorer panes");
@@ -298,7 +302,7 @@ class Render {
             if(table.Items.Count!=2 || !entryByName("바다").Folder)throw new Exception("Tree selection");
             app.OpenRow(entryByName("바다"));
             if(tree.SelectedItem!=node("바다") || entryByName("등대.jpg")==null)throw new Exception("Tree sync");
-            Save(app,"tree25");
+            Save(app,"tree27");
             click("UpFolder");
             if(tree.SelectedItem!=node("사진"))throw new Exception("Up sync");
             var toggle=new Button{DataContext=node("사진")};

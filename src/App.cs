@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.6.0.0")]
+[assembly: AssemblyVersion("2.7.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -96,15 +96,16 @@ namespace Moa {
             };
             C<CheckBox>("Bundle").Click+=delegate{Update();};
             table.SelectionChanged+=delegate{ if(updatingSelection)return;Update(); Window.Dispatcher.BeginInvoke(new Action(Update)); };
-            SetupNavigation();SetupPreview();SetupFileView();SetupDragOut();SetupArchiveBar();
+            SetupNavigation();SetupPreview();SetupFileView();SetupDragOut();SetupArchiveBar();SetupEditing();
             Window.PreviewKeyDown+=KeyDown;
             Window.PreviewDragOver+=delegate(object s,DragEventArgs e) {
-                e.Effects=!dragging && active==null && e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
+                e.Effects=DropEffect(e);
                 e.Handled=true;
             };
             Window.PreviewDrop+=delegate(object s,DragEventArgs e) {
                 e.Handled=true;
-                if(!dragging && active==null && e.Data.GetDataPresent(DataFormats.FileDrop)) Receive((string[])e.Data.GetData(DataFormats.FileDrop));
+                e.Effects=DropEffect(e);
+                if(e.Effects==DragDropEffects.Copy)ReceiveDrop((string[])e.Data.GetData(DataFormats.FileDrop),e.OriginalSource as DependencyObject);
             };
             Window.Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e) {
                 if(active!=null) { e.Cancel=true; closing=true; Cancel(); }
@@ -129,7 +130,7 @@ namespace Moa {
             if(active!=null) { if(e.Key==Key.Escape) Cancel(); return; }
             if(dragging){e.Handled=true;return;}
             if(drawingBox){if(e.Key==Key.Escape){EndBox();table.UnselectAll();}e.Handled=true;return;}
-            if(PreviewKey(e)){e.Handled=true;return;}
+            if(PreviewKey(e) || EditKey(e)){e.Handled=true;return;}
             if(NavigationKey(e)){e.Handled=true;return;}
             if(Keyboard.Modifiers==ModifierKeys.Alt && (e.Key==Key.Home || e.SystemKey==Key.Home)){
                 GoHome();e.Handled=true;return;
@@ -252,12 +253,13 @@ namespace Moa {
             if(mode==3){UpdateBatch();return;}
             if(mode==1 && appearance.Layout==2)UpdateInspector();
             int n=table.SelectedItems.Count;
+            UpdateEditing(n);
             Btn("PreviewItem").IsEnabled=mode==1 && n==1 && PreviewData.Kind(table.SelectedItem as Entry)!=PreviewKind.None;
             Btn("PreviewItem").ToolTip=Btn("PreviewItem").IsEnabled?"파일 미리보기 또는 내부 압축 파일 열기  Space":
                 n==1?"미리보기를 지원하지 않는 항목입니다. 선택 풀기로 꺼낼 수 있습니다.":"사진, 텍스트 또는 압축 파일을 하나 선택하세요.";
             Btn("Selected").IsEnabled=n>0;Btn("Remove").IsEnabled=n>0;Btn("Save").IsEnabled=paths.Count>0;
             Visible("Empty",table.Items.Count==0);
-            Text("Empty").Text=mode==2?"압축할 파일과 폴더를 추가하거나 여기에 끌어 놓으세요.":Searching?"검색 결과가 없습니다.":currentFolder!=null && currentFolder.Parent!=null?"빈 폴더입니다.":"빈 압축 파일입니다.";
+            Text("Empty").Text=mode==2?"압축할 파일과 폴더를 추가하거나 여기에 끌어 놓으세요.":Searching?"검색 결과가 없습니다.":currentFolder!=null && currentFolder.Parent!=null?"빈 폴더입니다.":CanEdit?"빈 압축 파일입니다. 파일이나 폴더를 여기에 끌어 놓으세요.":"빈 압축 파일입니다.";
             if(mode==0) {
                 Text("Status").Text="열기   ZIP · 7Z · RAR · TAR · ZST · LZ4 · GZ · XZ · BZ2 · CAB · ISO";
                 Text("Info").Text="만들기   ZIP · 7Z · TAR · ZST · LZ4";
