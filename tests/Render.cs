@@ -166,10 +166,11 @@ class Render {
                 RoutedEvent=Control.MouseDoubleClickEvent,Source=row});
             Wait(()=>table.Items.Count==3);
             Save(app,"inside23");
-            using(var files=app.BeginDrop(new[]{find("작업 메모.txt")})) {
-                if(!app.PrepareDrop(files) || File.ReadAllText(files.Data.GetFileDropList()[0])!=File.ReadAllText(report))
-                    throw new Exception("Drag file from nested archive");
-            }
+            string extracted=Directory.CreateDirectory(Path.Combine(root,"꺼낸 파일")).FullName;
+            var nestedDrop=app.ExtractDrop(app.BeginDrop(new[]{find("작업 메모.txt")}),extracted);
+            Wait(()=>nestedDrop.IsCompleted);
+            if(!nestedDrop.Result || File.ReadAllText(Path.Combine(extracted,"작업 메모.txt"))!=File.ReadAllText(report))
+                throw new Exception("Drag file from nested archive");
             app.OpenRow(find("작업 메모.txt"));
             Wait(()=>pane.IsVisible || pane.Visibility==Visibility.Visible);
             if(!body.Text.Contains("작업 메모") || !((Button)w.FindName("Selected")).IsEnabled)throw new Exception("Preview text");
@@ -278,9 +279,10 @@ class Render {
             app.MoveBox(new Point(124,top+5.5*h));
             app.EndBox();
             if(table.SelectedItems.Count!=3 || !table.SelectedItems.Contains(doc))throw new Exception("Sweep selection");
-            using(var files=app.BeginDrop(table.SelectedItems.Cast<Entry>().ToArray())) {
-                if(!app.PrepareDrop(files) || files.Data.GetFileDropList().Count!=3)throw new Exception("Drag marquee selection");
-            }
+            var extracted=Directory.CreateDirectory(Path.Combine(root,"선택 풀기")).FullName;
+            var drop=app.ExtractDrop(app.BeginDrop(table.SelectedItems.Cast<Entry>().ToArray()),extracted);
+            Wait(()=>drop.IsCompleted);
+            if(!drop.Result || Directory.GetFiles(extracted).Length!=3)throw new Exception("Drag marquee selection");
             table.UnselectAll();table.SelectedItem=doc;
             click("BarPreviewItem");
             Wait(()=>((Grid)w.FindName("PreviewPane")).Visibility==Visibility.Visible);

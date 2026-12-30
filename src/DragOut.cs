@@ -6,22 +6,21 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Controls.Primitives;
 
 namespace Moa {
-    // CF_HDROP advertises paths while hovering. Publish the verified selection only on release.
-    internal sealed class DragFiles : IDisposable {
+    // Advertise names only for Explorer's drag feedback. Never hand these paths to Drop.
+    internal sealed class DragFiles {
         readonly Archive source;
-        readonly string target;
-        string published;
         internal readonly Entry[] Selection;
+        internal readonly string[] Roots;
         internal readonly DataObject Data;
 
         internal DragFiles(Archive source,Entry[] selection) {
             this.source=source;
             Selection=selection;
-            target=Path.Combine(Path.GetTempPath(),"Moa-"+Guid.NewGuid().ToString("N"));
             var folders=new HashSet<string>(selection.Where(x=>x.Folder).Select(x=>x.Relative),StringComparer.Ordinal);
             var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var roots=new List<string>();
@@ -33,25 +32,18 @@ namespace Moa {
                 roots.Add(item.Relative);
                 if(!names.Add(item.Name))collision=true;
             }
-            // Disambiguate identical names in different search results by retaining their folders.
+            // Preserve parent paths only when the selected names would collide.
             if(collision)roots=roots.Select(x=>x.Split('\\')[0]).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if(roots.Count==0)throw new IOException("끌어 놓을 항목을 선택해 주세요.");
-            var paths=roots.Select(x=>Archive.SafePath(target,x)).ToArray();
-            Data=new DataObject(DataFormats.FileDrop,paths);
+            Roots=roots.ToArray();
+            var prefix=Path.Combine(Path.GetPathRoot(Environment.SystemDirectory),"Moa-"+Guid.NewGuid().ToString("N"));
+            Data=new DataObject(DataFormats.FileDrop,Roots.Select(x=>Archive.SafePath(prefix,Path.GetFileName(x))).ToArray());
         }
-        internal void Prepare(Job job) {
+        internal void ExtractTo(string directory,Job job) {
+            job.Token.ThrowIfCancellationRequested();
             var ids=source.Expand(Selection);
             if(job.Secret==null && ids.Any(i=>source.Items[(int)i].Encrypted))throw new NeedPassword();
-            published=source.Extract(target,ids,job);
-            if(published!=target)throw new IOException("임시 폴더를 준비할 수 없습니다. 다시 시도해 주세요.");
-        }
-        public void Dispose() {
-            if(published==null)return;
-            if(Directory.Exists(published)) {
-                Archive.CheckParents(published);
-                Directory.Delete(published,true);
-            }
-            published=null;
+            source.Extract(directory,ids,job,ExtractMode.Here,Roots);
         }
     }
 
@@ -235,40 +227,49 @@ namespace Moa {
         internal DragFiles BeginDrop(Entry[] items) {
             return new DragFiles(archive,items);
         }
-        internal bool PrepareDrop(DragFiles files) {
+        internal async Task<bool> ExtractDrop(DragFiles files,string destination) {
             bool needs=secret==null && files.Selection.Any(x=>x.Encrypted);
-            var task=Run("끌어 놓은 항목 푸는 중",files.Prepare,secret,p=>secret=p,archive.FileName,needs,null,archive.InnerName);
-            // OLE expects a synchronous decision. Keep the progress window and cancellation responsive.
-            if(!task.IsCompleted) {
-                var frame=new DispatcherFrame();
-                task.GetAwaiter().OnCompleted(()=>frame.Continue=false);
-                Dispatcher.PushFrame(frame);
-            }
-            return task.IsCompleted && task.GetAwaiter().GetResult();
+            var plan=PlanOutput(defaults.Conflict);
+            return await Run("끌어 놓은 항목 푸는 중",job=>{
+                job.Output=plan;
+                files.ExtractTo(destination,job);
+            },secret,p=>{
+                secret=p;
+                CompletedExtraction(destination,plan,false,false);
+            },archive.FileName,needs,null,archive.InnerName);
         }
-        void DragOutside(ItemsControl view,Entry[] items) {
+        async void DragOutside(ItemsControl view,Entry[] items) {
             dragging=true;
             try {
-                using(var files=BeginDrop(items)) {
-                    bool canCopy=false;
-                    GiveFeedbackEventHandler feedback=(s,e)=>canCopy=(e.Effects&DragDropEffects.Copy)!=0;
-                    QueryContinueDragEventHandler finish=(s,e)=>{
-                        if(e.EscapePressed || (e.KeyStates&DragDropKeyStates.RightMouseButton)!=0) {
-                            e.Action=DragAction.Cancel;e.Handled=true;
-                        } else if((e.KeyStates&DragDropKeyStates.LeftMouseButton)==0) {
-                            e.Action=DragAction.Cancel;e.Handled=true;
-                            if(canCopy && PrepareDrop(files))e.Action=DragAction.Drop;
-                        }
-                    };
-                    view.PreviewGiveFeedback+=feedback;
-                    view.PreviewQueryContinueDrag+=finish;
-                    try {DragDrop.DoDragDrop(view,files.Data,DragDropEffects.Copy);}
-                    finally {
-                        view.PreviewGiveFeedback-=feedback;
-                        view.PreviewQueryContinueDrag-=finish;
-                    }
+                var files=BeginDrop(items);
+                DropLocation release=null;
+                bool canCopy=false,released=false;
+                GiveFeedbackEventHandler feedback=(s,e)=>canCopy=(e.Effects&DragDropEffects.Copy)!=0;
+                QueryContinueDragEventHandler finish=(s,e)=>{
+                    bool cancel=e.EscapePressed || (e.KeyStates&DragDropKeyStates.RightMouseButton)!=0;
+                    if(!cancel && (e.KeyStates&DragDropKeyStates.LeftMouseButton)!=0)return;
+                    // End OLE before asking Explorer for its view. MoaZip owns the actual write.
+                    e.Action=DragAction.Cancel;e.Handled=true;
+                    if(!cancel && canCopy){release=DropLocation.Capture();released=true;}
+                };
+                view.PreviewGiveFeedback+=feedback;
+                view.PreviewQueryContinueDrag+=finish;
+                try {DragDrop.DoDragDrop(view,files.Data,DragDropEffects.Copy);}
+                finally {
+                    view.PreviewGiveFeedback-=feedback;
+                    view.PreviewQueryContinueDrag-=finish;
                 }
-            } catch(Exception ex){if(!closing)Error(ex.Message);}
+                if(!released || !Window.IsVisible)return;
+                string destination;
+                var shell=C<Grid>("Shell");
+                shell.IsEnabled=false;
+                try {
+                    destination=release==null?null:await release.ResolveAsync();
+                } finally {shell.IsEnabled=true;}
+                if(!Window.IsVisible || closing)return;
+                if(destination==null)destination=Folders.Pick(Window,null,"놓은 위치를 확인할 수 없습니다. 압축을 풀 폴더를 선택하세요.");
+                if(destination!=null)await ExtractDrop(files,destination);
+            } catch(Exception ex){if(!closing && Window.IsVisible)Error(ex.Message);}
             finally {dragging=false;}
         }
     }

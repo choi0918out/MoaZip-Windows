@@ -74,7 +74,7 @@
  <Border Background="{DynamicResource Page}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="12,24,12,18">
   <DockPanel>
    <TextBlock Text="설정" FontSize="22" FontWeight="Bold" DockPanel.Dock="Top" Margin="10,0,0,23"/>
-   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.5" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
+   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.6" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
    <StackPanel>
     <Button Name="Page0" Style="{StaticResource Tab}" Content="화면 꾸미기" Tag="&#xE790;"/>
     <Button Name="Page3" Style="{StaticResource Tab}" Content="파일 목록" Tag="&#xE8FD;"/>
@@ -177,7 +177,7 @@
    </StackPanel>
    <StackPanel Name="Panel2" Visibility="Collapsed">
     <TextBlock Text="압축 해제 설정" FontSize="22" FontWeight="Bold"/>
-    <TextBlock Text="전체 풀기와 선택 풀기에서는 작업마다 바꿀 수 있습니다." Style="{StaticResource Guide}" Margin="0,7,0,0"/>
+    <TextBlock Text="끌어 놓으면 해당 폴더에 풀고 아래의 중복 파일 처리 설정을 따릅니다." Style="{StaticResource Guide}" Margin="0,7,0,0"/>
     <TextBlock Text="기본 해제 방식" Style="{StaticResource Section}" Margin="0,18,0,9"/>
     <ComboBox Name="ExtractMethod" AutomationProperties.Name="기본 해제 방식"/>
     <TextBlock Text="기본 저장 위치" Style="{StaticResource Section}" Margin="0,19,0,9"/>

@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.5.0.0")]
+[assembly: AssemblyVersion("2.6.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -127,6 +127,7 @@ namespace Moa {
         }
         void KeyDown(object sender,KeyEventArgs e) {
             if(active!=null) { if(e.Key==Key.Escape) Cancel(); return; }
+            if(dragging){e.Handled=true;return;}
             if(drawingBox){if(e.Key==Key.Escape){EndBox();table.UnselectAll();}e.Handled=true;return;}
             if(PreviewKey(e)){e.Handled=true;return;}
             if(NavigationKey(e)){e.Handled=true;return;}

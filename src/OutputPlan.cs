@@ -78,12 +78,24 @@ namespace Moa {
             moved++;
             return target;
         }
-        internal string Publish(ref string stage,string target,string input,ExtractMode mode,CancellationToken token) {
+        internal string Publish(ref string stage,string target,string input,ExtractMode mode,CancellationToken token,string[] dragRoots=null) {
             if(Inputs==null)Inputs=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Inputs.Add(input);
-            string parent=Path.GetDirectoryName(target);
+            string parent=dragRoots==null?Path.GetDirectoryName(target):target;
             Archive.CheckParents(parent);
-            var roots=mode==ExtractMode.Folder?null:Directory.GetFileSystemEntries(stage);
+            string[] roots=null;
+            if(mode!=ExtractMode.Folder) {
+                if(dragRoots==null)roots=Directory.GetFileSystemEntries(stage);
+                else {
+                    roots=new string[dragRoots.Length];
+                    for(int i=0;i<roots.Length;i++) {
+                        token.ThrowIfCancellationRequested();
+                        roots[i]=Archive.SafePath(stage,dragRoots[i]);
+                        Archive.CheckParents(Path.GetDirectoryName(roots[i]));
+                        Archive.NoLink(roots[i]);
+                    }
+                }
+            }
             try {
                 if(mode==ExtractMode.Folder || (mode==ExtractMode.Smart && roots.Length!=1)) {
                     string actual=Place(stage,target,token);

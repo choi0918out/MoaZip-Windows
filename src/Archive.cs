@@ -463,16 +463,19 @@ namespace Moa {
         public string Extract(string target,uint[] ids,Job job) {
             return Extract(target,ids,job,ExtractMode.Folder);
         }
-        internal string Extract(string target,uint[] ids,Job job,ExtractMode mode) {
+        internal string Extract(string target,uint[] ids,Job job,ExtractMode mode,string[] dragRoots=null) {
+            if(dragRoots!=null && (mode!=ExtractMode.Here || target==null || dragRoots.Length==0))
+                throw new ArgumentException("끌어 놓은 위치와 항목을 확인하세요.");
             if(ids==null) ids=Expand(null);
             if(ids.Length==0 && target!=null) throw new IOException("풀 항목이 없습니다.");
             string stage=null;
             try {
                 if(target!=null) {
                     target=Path.GetFullPath(target);
-                    string parent=Path.GetDirectoryName(target);
-                    if(!Directory.Exists(parent)) throw new DirectoryNotFoundException("저장할 상위 폴더를 확인해 주세요.");
-                    Validate(Path.GetFileName(target));
+                    // For a drag the target is already the exact directory, including drive roots.
+                    string parent=dragRoots==null?Path.GetDirectoryName(target):target;
+                    if(!Directory.Exists(parent)) throw new DirectoryNotFoundException("저장할 폴더를 확인해 주세요.");
+                    if(dragRoots==null)Validate(Path.GetFileName(target));
                     CheckParents(parent);
                     var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     long bytes=0;
@@ -518,7 +521,7 @@ namespace Moa {
                 if(job.Meter!=null)job.Meter.Finish();
                 if(target==null) return null;
                 using(var guard=File.OpenRead(FileName))
-                    return job.Output.Publish(ref stage,target,FileName,mode,job.Token);
+                    return job.Output.Publish(ref stage,target,FileName,mode,job.Token,dragRoots);
             } finally { if(stage!=null && Directory.Exists(stage)) Directory.Delete(stage,true); }
         }
 

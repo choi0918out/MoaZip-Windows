@@ -18,12 +18,19 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 .\build.ps1 -Test
 ~~~
 
-- 빌드 스크립트는 vendor의 공식 파일 해시를 확인하고 WPF 아이콘을 만든 뒤 C# 컴파일러로 빌드합니다. 결과는 dist\2.5\MoaZip\MoaZip.exe 및 dist\MoaZip-2.5-win-x64.zip입니다. 테스트를 생략하려면 -Test를 빼세요.
+- 빌드 스크립트는 vendor의 공식 파일 해시를 확인하고 WPF 아이콘을 만든 뒤 C# 컴파일러로 빌드합니다. 결과는 dist\2.6\MoaZip\MoaZip.exe 및 dist\MoaZip-2.6-win-x64.zip입니다. 테스트를 생략하려면 -Test를 빼세요.
 - src\SevenZip.cs는 7z.dll과 연결하는 x64 COM 인터페이스입니다. Archive.cs와 Volumes.cs가 파일 처리를, Main.xaml, App.cs, Dialogs.cs가 화면과 작업 흐름을 담당합니다.
 - tests\Smoke.cs는 파일 비교, 비밀번호, 외부 7-Zip 호환성, 분할 파일 누락, 취소, 인터넷 출처 표시 및 손상된 파일 처리를 시험합니다. 출처 표시 시험에는 NTFS가 필요합니다. makecab.exe가 있으면 CAB 시험도 수행합니다.
 - RAR 시험은 선택 사항입니다. [SharpCompress 공개 테스트 자료](https://github.com/adamhathcock/sharpcompress/tree/master/tests/TestArchives/Archives) 중 Rar.comment.rar와 Rar5.rar를 각각 build\sample.rar, build\sample5.rar로 저장한 경우 실행합니다. 자료는 재배포 ZIP에서 제외했습니다. 파일 내용 중 텍스트 항목만 디스크에 풀고 크기를 검사합니다.
 - tests\Render.cs는 첫 화면, 새 압축, 파일 목록을 build 폴더에 PNG로 렌더링하고 검색을 확인합니다. 일반 ZIP을 만든 후 화면에 Rust 엔진 표시가 나오는지 확인합니다.
 - 대화상자 테스트는 데스크톱 세션에서 .\build\Interaction.exe로 따로 실행하세요. 도움말과 비밀번호 입력, 선택 풀기 위치 대화상자를 자동으로 열고 닫습니다.
+
+## 2.6 드래그한 대상 폴더에 직접 풀기
+
+- src\DragOut.cs는 드래그 중 이름만 전달합니다. 마우스를 놓았을 때 복사 가능한 위치이면 OLE 복사를 종료하고 모아집의 압축 해제 작업을 시작합니다.
+- src\DropLocation.cs는 마우스를 놓은 지점에서 폴더 보기를 식별합니다. 별도 STA에서 탐색기의 실제 보기 창과 활성 탭을 대조하고 바탕 화면 및 하위 폴더 아이콘을 확인합니다. 위치가 불분명하거나 3초 안에 응답하지 않으면 폴더를 직접 선택합니다.
+- src\Archive.cs와 src\OutputPlan.cs는 대상 디렉터리에 작업 폴더를 만들고 검증된 항목만 같은 볼륨에서 이동합니다. tests\ShellDrop.cs에서 ZIP과 암호화된 7Z의 기록 위치, 내용, 중복 처리 및 작업 중 취소를 확인합니다.
+- 탐색기에 폴더 두 개를 각각 탭으로 열고 활성 탭의 빈 곳과 그 안의 하위 폴더 아이콘에 파일을 따로 놓아 경로를 확인할 수 있습니다. 이후 다른 탭으로 바꿔서 같은 시험을 반복합니다.
 
 ## 2.5 탐색기형 화면과 다중 선택
 
@@ -32,9 +39,6 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 - tests\Interaction.cs는 기본 앱 설정 화면을 확인합니다. tests\ExplorerTest.cs는 임시 키 아래에만 등록하여 Windows 설정 주소와 파일 연결 경로를 검사합니다. 실제 기본 앱이나 기본 설정 앱 화면은 변경하지 않습니다.
 
 ## 2.4 파일 목록 설정과 끌어 놓기
-
-- src\DragOut.cs는 Windows 파일 드롭에 복사만 허용합니다. 탐색기에서 복사할 수 있을 때 마우스를 놓으면 기존 작업 창과 압축 해제 엔진으로 선택한 파일을 준비합니다. Windows에 넘긴 임시 경로는 드래그 작업이 끝날 때 정리합니다.
-- tests\ShellDrop.cs는 임시 폴더의 Windows IDropTarget으로 실제 파일과 폴더를 복사해 검증합니다. tests\Render.cs에서 내부 압축 파일을 열고 선택한 파일을 꺼내는 과정도 검사합니다.
 
 - src\FileView.cs는 기존 ArchiveFolder 자료에서 펼쳐진 폴더만 목록에 추가합니다. Windows 아이콘은 SHGetFileInfo에 임의의 이름과 확장자, 파일 특성을 전달해 읽습니다. 네이티브 아이콘은 이미지로 복사한 뒤 해제하고 최대 512개 종류를 재사용합니다.
 - src\Theme.cs에서 예전 appearance.txt의 세 항목을 그대로 읽습니다. 2.4에서 저장하면 화면 구성 번호와 Windows 아이콘 사용 여부가 추가됩니다.
