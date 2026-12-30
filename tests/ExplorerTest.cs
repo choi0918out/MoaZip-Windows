@@ -83,7 +83,9 @@ class ExplorerTest {
         Check(links.Installed==null,"Opt in only");
         using(var ext=key.CreateSubKey(@"Software\Classes\.zip"))ext.SetValue("","Other.Handler");
         using(var other=key.CreateSubKey(@"Software\Classes\.zip\OpenWithProgids"))other.SetValue("Other.Prog","keep");
-        links.Apply(true);
+        bool launched=false;
+        links.SetUpDefault(()=>launched=links.Here && links.SettingsUri=="ms-settings:defaultapps?registeredAppUser="+Uri.EscapeDataString("모아집"));
+        Check(launched,"Direct default app settings");
         Check(links.Here,"Install path");
         using(var apps=key.OpenSubKey(@"Software\RegisteredApplications"))
         using(var table=key.OpenSubKey((string)apps.GetValue("모아집")+@"\FileAssociations")) {

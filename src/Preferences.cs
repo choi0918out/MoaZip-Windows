@@ -11,13 +11,15 @@ using Forms=System.Windows.Forms;
 
 namespace Moa {
     internal partial class App {
-        void OpenPreferences() {
+        void OpenPreferences() {OpenPreferences(0);}
+        void OpenPreferences(int page) {
             var original=appearance;
             appearance=original.Copy();
             bool committed=false;
             try {
                 var dialog=new Preferences(Window,appearance,themePath,defaults,optionsPath);
                 dialog.ViewChanged=ApplyFileLayout;
+                if(page!=0)dialog.ShowPage(page);
                 dialog.Link("Tune",delegate{
                     string location=archive!=null?archive.FileName:paths.Count>0?paths[0].Source:null;
                     settings=Prompt.Tune(dialog.Host,settings,prefs,location);
@@ -25,7 +27,6 @@ namespace Moa {
                 });
                 dialog.Link("Passwords",delegate{Prompt.Manage(dialog.Host,vault);secret=null;});
                 dialog.Link("ShellMenu",()=>Prompt.Explorer(dialog.Host,ExplorerMenu.Current()));
-                dialog.Link("Defaults",()=>Prompt.Connections(dialog.Host,new Associations(Microsoft.Win32.Registry.CurrentUser,Assembly.GetExecutingAssembly().Location)));
                 committed=dialog.Host.ShowDialog()==true;
                 if(committed) {
                     var previous=defaults;
@@ -96,6 +97,7 @@ namespace Moa {
             }
             Link("Picker",Pick);
             InitFileView();
+            InitAssociations();
             InitOperations(options);
             Link("Reset",delegate{
                 if(page==3){state.Layout=0;state.SystemIcons=false;Refresh();return;}

@@ -6,6 +6,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using System.Windows.Media;
+using System.Windows.Controls.Primitives;
 
 namespace Moa {
     // CF_HDROP advertises paths while hovering. Publish the verified selection only on release.
@@ -56,30 +58,126 @@ namespace Moa {
     internal partial class App {
         bool dragging;
         void SetupDragOut() {
+            edgeScroll.Tick+=delegate{ScrollBox();};
+            Window.Closed+=delegate{EndBox();};
             EnableDrag(table);
             EnableDrag(tree);
+        }
+        // Keep the anchor in item coordinates so auto-scrolling never changes the first row.
+        Point boxAnchor;
+        int rangeFirst,rangeEnd;
+        bool drawingBox,updatingSelection;
+        HashSet<object> retained;
+        readonly DispatcherTimer edgeScroll=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(65)};
+        ScrollViewer listScroll;
+        static T Descendant<T>(DependencyObject node) where T:DependencyObject {
+            if(node is T)return (T)node;
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){
+                var found=Descendant<T>(VisualTreeHelper.GetChild(node,i));
+                if(found!=null)return found;
+            }
+            return null;
+        }
+        static bool OnListChrome(DependencyObject element) {
+            for(var n=element;n is Visual;n=VisualTreeHelper.GetParent(n))
+                if(n is ScrollBar || n is DataGridColumnHeader || n is Thumb)return true;
+            return false;
+        }
+        double TopOffset {
+            get {return listScroll==null?0:listScroll.VerticalOffset*table.RowHeight;}
+        }
+        internal void StartBox(Point start,bool additive) {
+            listScroll=Descendant<ScrollViewer>(table);
+            boxAnchor=new Point(start.X,start.Y+TopOffset);
+            retained=additive?new HashSet<object>(table.SelectedItems.Cast<object>()):null;
+            if(!additive)table.UnselectAll();
+            rangeFirst=rangeEnd=0;
+            drawingBox=true;
+            edgeScroll.Start();
+        }
+        internal void MoveBox(Point p) {
+            if(!drawingBox)return;
+            double top=table.ColumnHeaderHeight,bottom=table.ActualHeight;
+            if(bottom<=top || table.Items.Count==0)return;
+            double x=Math.Max(0,Math.Min(table.ActualWidth,p.X));
+            double y=Math.Max(top,Math.Min(bottom,p.Y));
+            double anchor=Math.Max(top,Math.Min(bottom,boxAnchor.Y-TopOffset));
+            var rect=C<Border>("RangeBox");
+            rect.Margin=new Thickness(Math.Min(x,boxAnchor.X),Math.Min(y,anchor),0,0);
+            rect.Width=Math.Max(1,Math.Abs(x-boxAnchor.X));
+            rect.Height=Math.Max(1,Math.Abs(y-anchor));
+            rect.Visibility=Visibility.Visible;
+            double endY=y+TopOffset;
+            int first=Math.Max(0,(int)Math.Floor((Math.Min(boxAnchor.Y,endY)-top)/table.RowHeight));
+            int end=Math.Min(table.Items.Count,1+(int)Math.Floor((Math.Max(boxAnchor.Y,endY)-top)/table.RowHeight));
+            first=Math.Min(first,end);
+            if(rangeFirst==first && rangeEnd==end)return;
+            updatingSelection=true;
+            try {
+                SetRange(rangeFirst,Math.Min(rangeEnd,first),false);
+                SetRange(Math.Max(rangeFirst,end),rangeEnd,false);
+                SetRange(first,Math.Min(end,rangeFirst),true);
+                SetRange(Math.Max(first,rangeEnd),end,true);
+                rangeFirst=first;rangeEnd=end;
+            } finally {updatingSelection=false;}
+            Update();
+        }
+        void SetRange(int from,int to,bool selected) {
+            for(int i=from;i<to;i++) {
+                object item=table.Items[i];
+                if(retained!=null && retained.Contains(item))continue;
+                if(selected)table.SelectedItems.Add(item);
+                else table.SelectedItems.Remove(item);
+            }
+        }
+        internal void EndBox() {
+            if(!drawingBox)return;
+            drawingBox=false;edgeScroll.Stop();retained=null;
+            Visible("RangeBox",false);
+            if(table.IsMouseCaptured)table.ReleaseMouseCapture();
+        }
+        void ScrollBox() {
+            if(!drawingBox || listScroll==null || !table.IsMouseCaptured)return;
+            var p=Mouse.GetPosition(table);
+            if(p.Y<table.ColumnHeaderHeight+6)listScroll.LineUp();
+            else if(p.Y>table.ActualHeight-8)listScroll.LineDown();
+            else return;
+            listScroll.UpdateLayout();
+            MoveBox(p);
+        }
+        internal static bool SelectByDrag(bool blank,bool selected,bool inList,Vector delta) {
+            return blank || (!selected && inList && Math.Abs(delta.Y)>Math.Abs(delta.X));
         }
         void EnableDrag(ItemsControl view) {
             Point start=new Point();
             Entry pressed=null;
-            bool keepSelection=false;
+            bool keepSelection=false,blank=false,wasSelected=false,additive=false;
             view.PreviewMouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e) {
-                pressed=null;keepSelection=false;
-                if(mode!=1 || active!=null || dragging || e.ClickCount!=1 || Keyboard.Modifiers!=ModifierKeys.None)return;
+                pressed=null;keepSelection=blank=false;
+                if(mode!=1 || active!=null || dragging || e.ClickCount!=1)return;
                 var element=e.OriginalSource as DependencyObject;
+                if(OnListChrome(element) || InsideButton(element))return;
                 var row=ItemsControl.ContainerFromElement(view,element) as FrameworkElement;
-                if(row==null || InsideButton(element))return;
                 start=e.GetPosition(view);
                 if(view==tree) {
-                    var line=row.DataContext as FolderLine;
+                    var line=row==null?null:row.DataContext as FolderLine;
                     if(line!=null && line.Node.Parent!=null)pressed=line.Node.AsEntry();
                     return;
                 }
                 var cellRow=row as DataGridRow;
-                if(cellRow==null)return;
+                if(cellRow==null) {
+                    if(start.Y<table.ColumnHeaderHeight)return;
+                    additive=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
+                    table.Focus();
+                    if(!additive)table.UnselectAll();
+                    blank=table.CaptureMouse();
+                    e.Handled=true;
+                    return;
+                }
+                if(Keyboard.Modifiers!=ModifierKeys.None)return;
                 pressed=cellRow.Item as Entry;
-                // Let a click collapse the selection on mouse-up, but keep all rows during drag.
-                if(pressed!=null && cellRow.IsSelected && table.SelectedItems.Count>1 && table.CaptureMouse()) {
+                wasSelected=cellRow.IsSelected;
+                if(pressed!=null && wasSelected && table.SelectedItems.Count>1 && table.CaptureMouse()) {
                     keepSelection=true;
                     e.Handled=true;
                 }
@@ -87,6 +185,13 @@ namespace Moa {
             view.PreviewMouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e) {
                 var item=pressed;
                 pressed=null;
+                if(view==table && (drawingBox || blank)) {
+                    blank=false;
+                    if(drawingBox){MoveBox(e.GetPosition(table));EndBox();}
+                    else table.ReleaseMouseCapture();
+                    e.Handled=true;
+                    return;
+                }
                 if(!keepSelection)return;
                 keepSelection=false;
                 view.ReleaseMouseCapture();
@@ -99,17 +204,30 @@ namespace Moa {
                 e.Handled=true;
             };
             view.LostMouseCapture+=delegate(object sender,MouseEventArgs e) {
-                if(e.OriginalSource==view){pressed=null;keepSelection=false;}
+                if(e.OriginalSource==view) {
+                    pressed=null;keepSelection=blank=false;
+                    if(view==table)EndBox();
+                }
             };
             view.PreviewMouseMove+=delegate(object sender,MouseEventArgs e) {
-                if(pressed==null || e.LeftButton!=MouseButtonState.Pressed || mode!=1 || active!=null || dragging)return;
-                var delta=e.GetPosition(view)-start;
+                if(e.LeftButton!=MouseButtonState.Pressed || mode!=1 || active!=null || dragging)return;
+                var p=e.GetPosition(view);
+                if(view==table && drawingBox){MoveBox(p);e.Handled=true;return;}
+                if(pressed==null && !blank)return;
+                var delta=p-start;
                 if(Math.Abs(delta.X)<SystemParameters.MinimumHorizontalDragDistance &&
                     Math.Abs(delta.Y)<SystemParameters.MinimumVerticalDragDistance)return;
                 var item=pressed;
-                pressed=null;keepSelection=false;
+                bool select=view==table && SelectByDrag(blank,wasSelected,
+                    p.X>=0 && p.X<table.ActualWidth && p.Y>=table.ColumnHeaderHeight && p.Y<table.ActualHeight,delta);
+                bool extend=blank && additive;
+                pressed=null;keepSelection=blank=false;
                 e.Handled=true;
                 if(view.IsMouseCaptureWithin)Mouse.Capture(null);
+                if(select) {
+                    if(table.CaptureMouse()) {StartBox(start,extend);MoveBox(p);}
+                    return;
+                }
                 if(view==table && !table.SelectedItems.Contains(item))return;
                 DragOutside(view,view==tree?new[]{item}:table.SelectedItems.Cast<Entry>().ToArray());
             };

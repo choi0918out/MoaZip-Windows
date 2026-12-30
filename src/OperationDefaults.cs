@@ -64,15 +64,17 @@ namespace Moa {
         string packFolder,extractFolder;
         int page;
         ComboBox Box(string name){return Find<ComboBox>(name);}
-        void ShowPage(int index) {
+        internal void ShowPage(int index) {
             page=index;
-            for(int i=0;i<4;i++) {
+            for(int i=0;i<5;i++) {
                 var button=Find<Button>("Page"+i);
                 button.SetResourceReference(Button.BackgroundProperty,i==page?"Selected":"Page");
                 button.SetResourceReference(Button.ForegroundProperty,i==page?"AccentText":"Text");
                 button.FontWeight=i==page?FontWeights.SemiBold:FontWeights.Normal;
                 Find<StackPanel>("Panel"+i).Visibility=page==i?Visibility.Visible:Visibility.Collapsed;
             }
+            Find<Button>("Reset").Visibility=page==4?Visibility.Collapsed:Visibility.Visible;
+            if(page==4)RefreshAssociations();
             Find<ScrollViewer>("PageScroll").ScrollToTop();
         }
         void RefreshFolders() {
@@ -96,7 +98,7 @@ namespace Moa {
             RefreshFolders();
         }
         void InitOperations(OperationDefaults value) {
-            for(int i=0;i<4;i++){int index=i;Link("Page"+i,()=>ShowPage(index));}
+            for(int i=0;i<5;i++){int index=i;Link("Page"+i,()=>ShowPage(index));}
             Box("PackFormat").ItemsSource=new[]{"ZIP","7Z","TAR","Zstandard","LZ4"};
             foreach(string label in new[]{"형식별 권장 수준","저장만","빠르게","표준","최대"})
                 Box("PackLevel").Items.Add(new ComboBoxItem{Content=label});

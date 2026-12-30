@@ -88,7 +88,7 @@ namespace Moa {
         void SetupNavigation() {
             On("UpFolder",UpFolder);
             On("ArchiveRoot",()=>Navigate(rootFolder));
-            On("ClearQuery",()=>{query.Clear();query.Focus();});
+            On("ClearQuery",()=>{query.Clear();SearchInput.Focus();});
             On("ViewMode",()=> {
                 bool showAll=!Searching && !flatList;
                 Navigate(currentFolder,null,showAll);
@@ -141,6 +141,7 @@ namespace Moa {
             }
         }
         void ShowFolder() {
+            EndBox();
             string key=query.Text.Trim();
             bool global=flatList || Searching;
             table.UnselectAll();

@@ -163,6 +163,7 @@ namespace Moa {
             Text("PreviewTitle").Text="";Text("PreviewTitle").ToolTip=null;
             Visible("PreviewPane",false);
             Visible("FileCommands",true);Visible("TitleBar",true);Visible("BrowserBody",true);
+            ArrangeArchiveBar();
             if(focus) {
                 table.Focus();
                 if(table.SelectedItem!=null)table.ScrollIntoView(table.SelectedItem);
@@ -229,7 +230,7 @@ namespace Moa {
             Btn("PreviousItem").IsEnabled=previewIndex>0;
             Btn("NextItem").IsEnabled=previewIndex+1<previewList.Count;
             Visible("FileCommands",false);Visible("TitleBar",false);Visible("BrowserBody",false);
-            Visible("PreviewPane",true);
+            Visible("PreviewPane",true);ArrangeArchiveBar();
             Visible("PictureScroll",picture);Visible("ZoomTools",picture);Visible("DocumentText",!picture);
             C<Image>("Photo").Source=data.Picture;
             var doc=C<TextBox>("DocumentText");

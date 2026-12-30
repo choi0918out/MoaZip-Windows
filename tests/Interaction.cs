@@ -123,6 +123,10 @@ class Interaction {
         });
         if(app.defaults.Format!=0 || app.defaults.Conflict!=DuplicateAction.Rename)throw new Exception("Reset");
         show(view=>{
+            Click((Button)view.FindName("Page4"));
+            if(((Panel)view.FindName("DefaultTypes")).Children.Count!=18 || !((Button)view.FindName("MakeDefault")).IsEnabled ||
+                ((Button)view.FindName("Reset")).Visibility!=Visibility.Collapsed)throw new Exception("Default app page");
+            Picture(view,"defaults25");
             Click((Button)view.FindName("Page3"));
             ((RadioButton)((Panel)view.FindName("Layouts")).Children[1]).IsChecked=true;
             ((RadioButton)((Panel)view.FindName("IconChoices")).Children[1]).IsChecked=true;

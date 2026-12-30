@@ -121,10 +121,51 @@ namespace Moa {
                 if(root==Registry.CurrentUser)SHChangeNotify(0x08000000,0,IntPtr.Zero,IntPtr.Zero);
             }
         }
+        internal string SettingsUri {
+            get{return "ms-settings:defaultapps"+(Installed==null?"":"?registeredAppUser="+Uri.EscapeDataString(Name));}
+        }
         internal void OpenSettings() {
-            string uri="ms-settings:defaultapps";
-            if(Installed!=null)uri+="?registeredAppUser="+Uri.EscapeDataString(Name);
-            Process.Start(new ProcessStartInfo{FileName=uri,UseShellExecute=true});
+            Process.Start(new ProcessStartInfo{FileName=SettingsUri,UseShellExecute=true});
+        }
+        internal void SetUpDefault(Action openSettings) {
+            if(!Here)Apply(true);
+            openSettings();
+        }
+    }
+    internal sealed partial class Preferences {
+        readonly Associations links=new Associations(Registry.CurrentUser,Assembly.GetExecutingAssembly().Location);
+        void InitAssociations() {
+            Link("Defaults",()=>Prompt.Connections(Host,links));
+            Link("MakeDefault",delegate {
+                try {links.SetUpDefault(links.OpenSettings);}
+                finally {RefreshAssociations();}
+            });
+            Host.Activated+=delegate{if(page==4)RefreshAssociations();};
+        }
+        void RefreshAssociations() {
+            var types=Find<Panel>("DefaultTypes");
+            types.Children.Clear();
+            int count=0;
+            foreach(string ext in Formats.Extensions) {
+                bool active=links.IsDefault(ext);
+                if(active)count++;
+                var name=new TextBlock{Text=(active?"✓ ":"")+ext.ToUpperInvariant(),FontSize=13,
+                    HorizontalAlignment=HorizontalAlignment.Center,FontWeight=active?FontWeights.Bold:FontWeights.Normal};
+                name.SetResourceReference(TextBlock.ForegroundProperty,active?"AccentText":"Muted");
+                var box=new Border{Child=name,Padding=new Thickness(0,7,0,7),CornerRadius=new CornerRadius(5),Margin=new Thickness(3),
+                    ToolTip=active?"모아집으로 열림":"Windows에서 기본 앱 선택"};
+                box.SetResourceReference(Border.BackgroundProperty,active?"Selected":"Page");
+                types.Children.Add(box);
+            }
+            Find<TextBlock>("DefaultSummary").Text="모아집으로 여는 형식   "+count+" / "+Formats.Extensions.Length;
+            var hint=Find<TextBlock>("DefaultHint");
+            try {
+                string old=links.Installed;
+                hint.Text=(old==null?"이 위치의 모아집을 현재 계정에 등록합니다. ":links.Here?"":"기존 모아집의 등록 경로를 이 버전으로 바꿉니다. ")+
+                    "Windows 설정이 열리면 .zip, .7z 등 원하는 형식에서 모아집을 선택하세요.";
+                hint.ToolTip=old;
+            } catch(System.Security.SecurityException){hint.Text="Windows에서 등록 상태를 확인할 수 없습니다.";}
+              catch(UnauthorizedAccessException){hint.Text="Windows에서 등록 상태를 확인할 수 없습니다.";}
         }
     }
     internal partial class App {

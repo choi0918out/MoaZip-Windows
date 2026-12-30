@@ -241,13 +241,15 @@ namespace Moa {
                 Visible("FolderPane",folders);Visible("FolderGrip",folders);
                 Visible("Inspector",inspector);Visible("InfoGrip",inspector);
                 panes[0].MinWidth=folders?120:0;panes[0].MaxWidth=folders?360:0;
-                panes[0].Width=new GridLength(folders?172:0);
+                panes[0].Width=new GridLength(columns?198:folders?172:0);
                 panes[4].MinWidth=inspector?160:0;panes[4].MaxWidth=inspector?340:0;
                 panes[4].Width=new GridLength(inspector?202:0);
                 table.SetResourceReference(DataGrid.RowHeightProperty,columns?"ExplorerRowHeight":"FileRowHeight");
                 table.Resources["CellInset"]=new Thickness(columns?6:12,0,columns?6:12,0);
                 tree.Tag=columns;
-                table.ColumnHeaderHeight=columns?26:34;
+                table.ColumnHeaderHeight=columns?23:34;
+                table.GridLinesVisibility=columns?DataGridGridLinesVisibility.Vertical:DataGridGridLinesVisibility.None;
+                table.SetResourceReference(DataGrid.VerticalGridLinesBrushProperty,"Rule");
                 Text("TreeHeading").Height=table.ColumnHeaderHeight;
                 Text("TreeHeading").Padding=new Thickness(12,columns?4:7,0,0);
                 ((DataGridTextColumn)table.Columns[1]).Binding=new System.Windows.Data.Binding(columns?"SizeInBytes":"SizeText");
@@ -268,6 +270,8 @@ namespace Moa {
                 LimitPanes();
             }
             table.Columns[2].Visibility=mode==1 && !inspector?Visibility.Visible:Visibility.Collapsed;
+            if(columns)foreach(int index in hiddenColumns)table.Columns[index].Visibility=Visibility.Collapsed;
+            ArrangeArchiveBar();
             SyncTree();
             UpdateInspector();
         }

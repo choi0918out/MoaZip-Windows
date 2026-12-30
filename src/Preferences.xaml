@@ -74,10 +74,11 @@
  <Border Background="{DynamicResource Page}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="12,24,12,18">
   <DockPanel>
    <TextBlock Text="설정" FontSize="22" FontWeight="Bold" DockPanel.Dock="Top" Margin="10,0,0,23"/>
-   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.4" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
+   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.5" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
    <StackPanel>
     <Button Name="Page0" Style="{StaticResource Tab}" Content="화면 꾸미기" Tag="&#xE790;"/>
     <Button Name="Page3" Style="{StaticResource Tab}" Content="파일 목록" Tag="&#xE8FD;"/>
+    <Button Name="Page4" Style="{StaticResource Tab}" Content="기본 앱 설정" Tag="&#xE71B;"/>
     <Button Name="Page1" Style="{StaticResource Tab}" Content="압축 설정" Tag="&#xE710;"/>
     <Button Name="Page2" Style="{StaticResource Tab}" Content="압축 해제 설정" Tag="&#xE896;"/>
     <Border Background="{DynamicResource Line}" Height="1" Margin="10,18,10,14"/>
@@ -85,7 +86,7 @@
     <Button Name="Tune" Style="{StaticResource Side}" Content="성능 설정" Tag="&#xE9D9;"/>
     <Button Name="Passwords" Style="{StaticResource Side}" Content="비밀번호 관리" Tag="&#xE72E;"/>
     <Button Name="ShellMenu" Style="{StaticResource Side}" Content="탐색기 연동" Tag="&#xE8B7;"/>
-    <Button Name="Defaults" Style="{StaticResource Side}" Content="파일 연결" Tag="&#xE71B;"/>
+
    </StackPanel>
   </DockPanel>
  </Border>
@@ -124,6 +125,23 @@
     <TextBlock Text="파일과 폴더 아이콘" Style="{StaticResource Section}" Margin="0,0,0,10"/>
     <UniformGrid Name="IconChoices" Rows="1" Columns="2" Margin="-5,0"/>
     <TextBlock Text="Windows 아이콘은 이 PC의 파일 연결에 따라 달라집니다. 압축 파일을 풀거나 기본 앱을 변경하지 않습니다." Style="{StaticResource Guide}" Margin="0,12,0,0"/>
+   </StackPanel>
+   <StackPanel Name="Panel4" Visibility="Collapsed">
+    <TextBlock Text="기본 앱 설정" FontSize="22" FontWeight="Bold"/>
+    <TextBlock Text="탐색기에서 압축 파일을 더블클릭하면 모아집으로 열립니다." Style="{StaticResource Guide}" Margin="0,7,0,0"/>
+    <Border Background="{DynamicResource Soft}" CornerRadius="10" Padding="18,16" Margin="0,20,0,20">
+     <StackPanel>
+      <TextBlock Text="압축 파일 기본 열기" Style="{StaticResource Section}"/>
+      <TextBlock Name="DefaultHint" Style="{StaticResource Guide}" Margin="0,8,0,12"/>
+      <Button Name="MakeDefault" Style="{DynamicResource Primary}" Content="모아집을 압축 파일 기본 앱으로 설정" HorizontalAlignment="Left"/>
+     </StackPanel>
+    </Border>
+    <DockPanel>
+     <Button Name="Defaults" Content="파일 연결 관리" DockPanel.Dock="Right" Height="32" Padding="12,0"/>
+     <TextBlock Name="DefaultSummary" Style="{StaticResource Section}"/>
+    </DockPanel>
+    <UniformGrid Name="DefaultTypes" Columns="6" Rows="3" Margin="-3,10,-3,8"/>
+    <TextBlock Text="체크 표시가 있는 형식은 이미 모아집으로 열립니다. Windows에서 변경한 내용은 이 창에서 취소해도 유지됩니다." Style="{StaticResource Guide}"/>
    </StackPanel>
    <StackPanel Name="Panel1" Visibility="Collapsed">
     <TextBlock Text="압축 설정" FontSize="22" FontWeight="Bold"/>

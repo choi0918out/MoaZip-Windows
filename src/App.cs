@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.4.0.0")]
+[assembly: AssemblyVersion("2.5.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -95,8 +95,8 @@ namespace Moa {
                 Options();
             };
             C<CheckBox>("Bundle").Click+=delegate{Update();};
-            table.SelectionChanged+=delegate{ Update(); Window.Dispatcher.BeginInvoke(new Action(Update)); };
-            SetupNavigation();SetupPreview();SetupFileView();SetupDragOut();
+            table.SelectionChanged+=delegate{ if(updatingSelection)return;Update(); Window.Dispatcher.BeginInvoke(new Action(Update)); };
+            SetupNavigation();SetupPreview();SetupFileView();SetupDragOut();SetupArchiveBar();
             Window.PreviewKeyDown+=KeyDown;
             Window.PreviewDragOver+=delegate(object s,DragEventArgs e) {
                 e.Effects=!dragging && active==null && e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
@@ -127,6 +127,7 @@ namespace Moa {
         }
         void KeyDown(object sender,KeyEventArgs e) {
             if(active!=null) { if(e.Key==Key.Escape) Cancel(); return; }
+            if(drawingBox){if(e.Key==Key.Escape){EndBox();table.UnselectAll();}e.Handled=true;return;}
             if(PreviewKey(e)){e.Handled=true;return;}
             if(NavigationKey(e)){e.Handled=true;return;}
             if(Keyboard.Modifiers==ModifierKeys.Alt && (e.Key==Key.Home || e.SystemKey==Key.Home)){
@@ -145,7 +146,7 @@ namespace Moa {
                 else if(e.Key==Key.B) EnterBatch();
                 else if(e.Key==Key.E && mode==1 && archive.Names!=null)ShowEncodingMenu();
                 else if(e.Key==Key.N) Switch(2);
-                else if(e.Key==Key.F && mode==1){query.Focus();query.SelectAll();}
+                else if(e.Key==Key.F && mode==1){SearchFiles();}
                 else if(e.Key==Key.S && mode==2 && paths.Count>0) Save();
                 else return;
             } else if(e.Key==Key.F1) Prompt.Help(Window);
@@ -174,6 +175,7 @@ namespace Moa {
             if(d.ShowDialog(Window)==true) Add(d.FileNames);
         }
         internal void Switch(int next) {
+            EndBox();
             ClosePreview(false);
             if(next!=1)containers.Clear();
             Visible("OuterArchive",next==1 && containers.Count>0);
@@ -414,16 +416,17 @@ namespace Moa {
         void EncodingLabel() {
             ZipNames names=mode==1?archive.Names:null;
             Visible("EncodingBar",names!=null);
+            Btn("CodePage").IsEnabled=names!=null && !names.Fixed;
+            if(names==null)Text("EncodingText").Text="ZIP 파일에서만 지원합니다.";
             if(names==null)return;
             Text("EncodingText").Text=names.Title;
             Visible("EncodingArrow",!names.Fixed);
-            Btn("CodePage").IsEnabled=!names.Fixed;
             Btn("CodePage").ToolTip=names.Fixed?"유니코드로 지정된 이름과 영문·숫자 이름은 변환할 필요가 없습니다.":
                 "파일명이 깨져 보이면 다른 언어를 골라 확인하세요.  Ctrl+E";
         }
         internal ContextMenu EncodingMenu() {
             var names=archive.Names;
-            var menu=new ContextMenu{Resources=Window.Resources,Style=(Style)Window.Resources["EncodingPopup"],FontFamily=Window.FontFamily,FontSize=14,PlacementTarget=Btn("CodePage"),
+            var menu=new ContextMenu{Resources=Window.Resources,Style=(Style)Window.Resources["EncodingPopup"],FontFamily=Window.FontFamily,FontSize=14,PlacementTarget=Btn(Classic?"BarCodePage":"CodePage"),
                 Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
             foreach(int page in ZipNames.Pages) {
                 string sample;

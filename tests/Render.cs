@@ -235,16 +235,60 @@ class Render {
             var doc=entryByName("여행 메모.txt");
             if(doc.NativeIcon==null || entryByName("사진").NativeIcon==null || String.IsNullOrWhiteSpace(doc.KindLabel))throw new Exception("System icons");
             table.SelectedItem=doc;
-            Save(app,"explorer24");Save(app,"explorer24-small",true);
-            if(table.GridLinesVisibility!=DataGridGridLinesVisibility.None || table.RowHeight!=23 ||
+            Save(app,"explorer25");Save(app,"explorer25-small",true);
+            if(table.GridLinesVisibility!=DataGridGridLinesVisibility.Vertical || table.RowHeight!=23 ||
                doc.SizeInBytes!=doc.Size.ToString("N0") || entryByName("사진").SizeInBytes!="" ||
                ((ListBoxItem)tree.ItemContainerGenerator.ContainerFromIndex(1)).ActualHeight!=23)
                 throw new Exception("Compact tree and file rows");
             app.appearance.Density=0;app.appearance.Apply(w);
             if(table.RowHeight!=20)throw new Exception("Explorer spacing");
             app.appearance.Density=1;app.appearance.Apply(w);
+            if(((Grid)w.FindName("ArchiveHeader")).Visibility!=Visibility.Visible ||
+                ((Border)w.FindName("MainHeader")).Visibility!=Visibility.Collapsed ||
+                ((Button)w.FindName("BarSelected")).IsEnabled==false)throw new Exception("Explorer toolbar");
+            var barQuery=(TextBox)w.FindName("BarQuery");
+            barQuery.SelectedText="메모";
+            Wait(()=>table.Items.Count==1 && box.Text=="메모");
+            click("BarClearQuery");
+            Wait(()=>table.Items.Count==9 && barQuery.Text=="");
+            var packed=(MenuItem)app.ColumnMenu().Items[0];
+            packed.IsChecked=false;
+            packed.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            app.ApplyFileLayout();
+            if(table.Columns[2].Visibility!=Visibility.Collapsed)throw new Exception("Hide column");
+            packed.IsChecked=true;
+            packed.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            if(table.Columns[2].Visibility!=Visibility.Visible)throw new Exception("Restore column");
+            double top=table.ColumnHeaderHeight,h=table.RowHeight;
+            if(!App.SelectByDrag(true,false,true,new Vector(20,4)) ||
+               !App.SelectByDrag(false,false,true,new Vector(1,12)) ||
+                App.SelectByDrag(false,true,true,new Vector(1,20)))throw new Exception("Drag decision");
+            app.StartBox(new Point(350,top+10*h),false);
+            app.MoveBox(new Point(18,top+5.5*h));
+            if(table.SelectedItems.Count!=4)throw new Exception("Bottom up marquee");
+            Save(app,"range25");
+            app.MoveBox(new Point(28,top+7.3*h));
+            if(table.SelectedItems.Count!=2)throw new Exception("Shrink marquee");
+            app.EndBox();
+            app.StartBox(new Point(5,top+1.5*h),true);
+            app.MoveBox(new Point(111,top+3.7*h));
+            app.EndBox();
+            if(table.SelectedItems.Count!=5 || !table.SelectedItems.Contains(doc))throw new Exception("Ctrl marquee");
+            app.StartBox(new Point(5,top+3.3*h),false);
+            app.MoveBox(new Point(124,top+5.5*h));
+            app.EndBox();
+            if(table.SelectedItems.Count!=3 || !table.SelectedItems.Contains(doc))throw new Exception("Sweep selection");
+            using(var files=app.BeginDrop(table.SelectedItems.Cast<Entry>().ToArray())) {
+                if(!app.PrepareDrop(files) || files.Data.GetFileDropList().Count!=3)throw new Exception("Drag marquee selection");
+            }
+            table.UnselectAll();table.SelectedItem=doc;
+            click("BarPreviewItem");
+            Wait(()=>((Grid)w.FindName("PreviewPane")).Visibility==Visibility.Visible);
+            click("ExitPreview");
+            if(((Grid)w.FindName("ArchiveHeader")).Visibility!=Visibility.Visible)throw new Exception("Restore toolbar");
+            Console.WriteLine("Marquee up, shrink, Ctrl, sweep, drag selection and preview PASS");
             app.appearance.SystemIcons=false;app.appearance.Apply(w);app.ApplyFileLayout();
-            Save(app,"explorer24-moa",true);
+            Save(app,"explorer25-moa",true);
             app.appearance.SystemIcons=true;app.appearance.Apply(w);app.ApplyFileLayout();
             var panels=(Grid)w.FindName("FilePanes");
             if(panels.ColumnDefinitions[0].ActualWidth<115 || panels.ColumnDefinitions[4].ActualWidth!=0)throw new Exception("Explorer panes");
@@ -252,7 +296,7 @@ class Render {
             if(table.Items.Count!=2 || !entryByName("바다").Folder)throw new Exception("Tree selection");
             app.OpenRow(entryByName("바다"));
             if(tree.SelectedItem!=node("바다") || entryByName("등대.jpg")==null)throw new Exception("Tree sync");
-            Save(app,"tree24");
+            Save(app,"tree25");
             click("UpFolder");
             if(tree.SelectedItem!=node("사진"))throw new Exception("Up sync");
             var toggle=new Button{DataContext=node("사진")};
@@ -270,7 +314,7 @@ class Render {
             app.appearance.Layout=2;app.appearance.Mode=ColorMode.Dark;app.appearance.Apply(w);app.ApplyFileLayout();
             if(table.SelectedItem!=doc || ((TextBlock)w.FindName("ItemTitle")).Text!=doc.Name || pane.Visibility!=Visibility.Visible)
                 throw new Exception("Inspector selection");
-            Save(app,"inspector24");Save(app,"inspector24-small",true);
+            Save(app,"inspector25");Save(app,"inspector25-small",true);
             table.SelectedItems.Add(entryByName("지도.png"));
             if(!((TextBlock)w.FindName("ItemTitle")).Text.Contains("2개"))throw new Exception("Multiple selection");
             app.appearance.Layout=0;app.appearance.SystemIcons=false;app.appearance.Apply(w);app.ApplyFileLayout();
@@ -545,7 +589,7 @@ class Render {
         try {
             new Application(); System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             if(args.Contains("--live")){CaptureLiveMeter();return 0;}
-            var app=new App();
+            var app=new App(null,Path.Combine("build","render-"+Guid.NewGuid().ToString("N"),"performance.txt"));
             Save(app,"home");CheckTheme();CheckHome(app);CheckBatch(app);CheckDetails();CheckStreams(app);
             app.Switch(2);app.Receive(new[]{"src","vendor/License.txt"});Save(app,"create");
             string example=Path.Combine("build",Guid.NewGuid().ToString("N")+".zip");
