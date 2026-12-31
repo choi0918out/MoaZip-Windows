@@ -74,7 +74,7 @@
  <Border Background="{DynamicResource Page}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="12,24,12,18">
   <DockPanel>
    <TextBlock Text="설정" FontSize="22" FontWeight="Bold" DockPanel.Dock="Top" Margin="10,0,0,23"/>
-   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.9.1" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
+   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.11.1" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
    <StackPanel>
     <Button Name="Page0" Style="{StaticResource Tab}" Content="화면 꾸미기" Tag="&#xE790;"/>
     <Button Name="Page3" Style="{StaticResource Tab}" Content="파일 목록" Tag="&#xE8FD;"/>
@@ -127,21 +127,59 @@
     <TextBlock Text="Windows 아이콘은 이 PC의 파일 연결에 따라 달라집니다. 압축 파일을 풀거나 기본 앱을 변경하지 않습니다." Style="{StaticResource Guide}" Margin="0,12,0,0"/>
    </StackPanel>
    <StackPanel Name="Panel4" Visibility="Collapsed">
-    <TextBlock Text="기본 앱 설정" FontSize="22" FontWeight="Bold"/>
-    <TextBlock Text="탐색기에서 압축 파일을 더블클릭하면 모아집으로 열립니다." Style="{StaticResource Guide}" Margin="0,7,0,0"/>
-    <Border Background="{DynamicResource Soft}" CornerRadius="10" Padding="18,16" Margin="0,20,0,20">
-     <StackPanel>
-      <TextBlock Text="압축 파일 기본 열기" Style="{StaticResource Section}"/>
-      <TextBlock Name="DefaultHint" Style="{StaticResource Guide}" Margin="0,8,0,12"/>
-      <Button Name="MakeDefault" Style="{DynamicResource Primary}" Content="모아집을 압축 파일 기본 앱으로 설정" HorizontalAlignment="Left"/>
-     </StackPanel>
+    <StackPanel.Resources>
+     <Style TargetType="RadioButton" x:Key="FormatChoice">
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="3,2"/>
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+       <Border Name="Tile" CornerRadius="7" Height="39" Background="{DynamicResource Page}" BorderBrush="Transparent" BorderThickness="1" Padding="7,0">
+        <DockPanel VerticalAlignment="Center">
+         <Image Width="25" Height="25" Source="{Binding Content.Icon, RelativeSource={RelativeSource TemplatedParent}}" Margin="0,0,7,0"/>
+         <TextBlock Name="SelectedMark" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" FontFamily="Segoe MDL2 Assets" Text="&#xE73E;" Visibility="Collapsed"/>
+         <StackPanel>
+          <TextBlock Text="{Binding Content.Format, RelativeSource={RelativeSource TemplatedParent}}" FontSize="13" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding Content.Application, RelativeSource={RelativeSource TemplatedParent}}" Foreground="{DynamicResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+         </StackPanel>
+        </DockPanel>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentLine}"/></Trigger>
+        <Trigger Property="IsChecked" Value="True">
+         <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentText}"/>
+         <Setter TargetName="Tile" Property="Background" Value="{DynamicResource Selected}"/>
+         <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
+         <Setter TargetName="SelectedMark" Property="Visibility" Value="Visible"/>
+        </Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderThickness" Value="2"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+     </Style>
+    </StackPanel.Resources>
+    <DockPanel>
+     <Button Name="RefreshDefaults" DockPanel.Dock="Right" Style="{DynamicResource Bare}" Height="30" FontSize="13">
+      <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE72C;" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock Text="새로 고침"/></StackPanel>
+     </Button>
+     <TextBlock Text="기본 앱 설정" FontSize="22" FontWeight="Bold"/>
+    </DockPanel>
+    <TextBlock Text="더블클릭해서 모아집으로 열 형식을 고르세요. 압축을 풀지 않고 목록을 봅니다." Style="{StaticResource Guide}" Margin="0,4,0,8"/>
+    <UniformGrid Name="DefaultTypes" Columns="3" Rows="6" Margin="-3,0" AutomationProperties.Name="파일 형식과 현재 기본 앱"/>
+    <Border Background="{DynamicResource Soft}" CornerRadius="9" Padding="12,7" Margin="0,8,0,6">
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+       <Button Name="MakeDefault" Style="{DynamicResource Primary}" Height="34" Padding="11,0" FontSize="13"/>
+       <Button Name="OpenDefaultSettings" Content="Windows 설정 열기" Height="30" Margin="0,5,0,0" Padding="9,0" FontSize="12"/>
+      </StackPanel>
+      <StackPanel>
+       <TextBlock Name="DefaultSummary" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+       <TextBlock Name="DefaultHint" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" LineHeight="18" Margin="0,4,0,0"/>
+      </StackPanel>
+     </DockPanel>
     </Border>
     <DockPanel>
-     <Button Name="Defaults" Content="파일 연결 관리" DockPanel.Dock="Right" Height="32" Padding="12,0"/>
-     <TextBlock Name="DefaultSummary" Style="{StaticResource Section}"/>
+     <Button Name="RemoveRegistration" DockPanel.Dock="Right" Content="등록 해제" Height="30" FontSize="12" Padding="10,0" Margin="6,0,0,0" ToolTip="모아집을 모든 등록 형식의 앱 후보에서 제거합니다."/>
+     <Button Name="MoveRegistration" DockPanel.Dock="Right" Content="현재 위치로 변경" Height="30" FontSize="12" Padding="10,0" ToolTip="기존 등록 형식의 모아집 실행 경로를 모두 갱신합니다."/>
+     <TextBlock Name="RegistrationStatus" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
-    <UniformGrid Name="DefaultTypes" Columns="6" Rows="3" Margin="-3,10,-3,8"/>
-    <TextBlock Text="체크 표시가 있는 형식은 이미 모아집으로 열립니다. Windows에서 변경한 내용은 이 창에서 취소해도 유지됩니다." Style="{StaticResource Guide}"/>
    </StackPanel>
    <StackPanel Name="Panel1" Visibility="Collapsed">
     <TextBlock Text="압축 설정" FontSize="22" FontWeight="Bold"/>
@@ -201,6 +239,7 @@
   <Border Grid.Row="1" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="26,15">
    <DockPanel LastChildFill="False">
     <Button Name="Reset" Content="기본값 복원" ToolTip="현재 페이지의 설정을 기본값으로 되돌립니다." Style="{DynamicResource Bare}" Foreground="{DynamicResource Muted}"/>
+    <TextBlock Name="RegistrationNote" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="12" Text="앱 등록과 Windows 설정은 취소해도 유지됩니다."/>
     <Button Name="SaveTheme" Content="저장" Style="{DynamicResource Primary}" DockPanel.Dock="Right" Width="96" IsDefault="True"/>
     <Button Name="Dismiss" Content="취소" DockPanel.Dock="Right" Width="78" Margin="0,0,8,0" IsCancel="True"/>
    </DockPanel>

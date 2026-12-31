@@ -1,0 +1,14 @@
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <UsingTask TaskName="Microsoft.Build.Tasks.Windows.MarkupCompilePass1" AssemblyFile="$(MSBuildToolsPath)\WPF\PresentationBuildTasks.dll"/>
+  <UsingTask TaskName="Microsoft.Build.Tasks.Windows.ResourcesGenerator" AssemblyFile="$(MSBuildToolsPath)\WPF\PresentationBuildTasks.dll"/>
+  <ItemGroup>
+    <Assemblies Include="$(MSBuildToolsPath)\mscorlib.dll;$(MSBuildToolsPath)\System.dll;$(MSBuildToolsPath)\System.Core.dll;$(MSBuildToolsPath)\System.Xaml.dll;$(MSBuildToolsPath)\WPF\WindowsBase.dll;$(MSBuildToolsPath)\WPF\PresentationCore.dll;$(MSBuildToolsPath)\WPF\PresentationFramework.dll"/>
+  </ItemGroup>
+  <Target Name="Compile">
+    <MarkupCompilePass1 Language="C#" LanguageSourceExtension=".cs" PageMarkup="Main.xaml" References="@(Assemblies)" OutputPath="..\build\markup\" AssemblyName="MoaZip" OutputType="WinExe" RootNamespace="Moa" />
+    <ItemGroup>
+      <Baml Include="..\build\markup\Main.baml"><LogicalName>main.baml</LogicalName></Baml>
+    </ItemGroup>
+    <ResourcesGenerator ResourceFiles="@(Baml)" OutputPath="..\build\markup\" OutputResourcesFile="..\build\markup\MoaZip.g.resources" />
+  </Target>
+</Project>

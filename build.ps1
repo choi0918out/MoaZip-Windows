@@ -1,9 +1,12 @@
+#Requires -Version 7.0
 param([switch]$Test)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
-$dist = "dist\2.9.1\MoaZip"
+$version = '2.11.1'
+$dist = "dist\$version\MoaZip"
+$package = "dist\MoaZip-$version-win-x64.zip"
 New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
 $files = @{
   '7z.dll' = '500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E'
@@ -16,7 +19,7 @@ foreach($name in $files.Keys) {
 $flags = @('/nologo','/platform:x64','/codepage:65001','/optimize+','/warnaserror+','/r:System.Security.dll')
 $wpf = @("/r:$net\WPF\PresentationCore.dll","/r:$net\WPF\PresentationFramework.dll","/r:$net\WPF\WindowsBase.dll","/r:System.Drawing.dll","/r:System.Windows.Forms.dll","/r:System.Xaml.dll","/r:Microsoft.CSharp.dll","/r:$net\WPF\UIAutomationClient.dll","/r:$net\WPF\UIAutomationTypes.dll")
 $core = @('src\SevenZip.cs','src\Archive.cs','src\ArchiveEdit.cs','src\OutputPlan.cs','src\Volumes.cs','src\RustZip.cs','src\ZipNames.cs','src\Performance.cs','src\Storage.cs','src\Transfer.cs')
-$app = $core + @('src\App.cs','src\Navigation.cs','src\FileView.cs','src\DragOut.cs','src\DropLocation.cs','src\ArchiveBar.cs','src\Editing.cs','src\Preview.cs','src\Theme.cs','src\Preferences.cs','src\OperationDefaults.cs','src\Extraction.cs','/resource:src\Preferences.xaml,Preferences.xaml','src\Batch.cs','src\Associations.cs','src\Formats.cs','src\Explorer.cs','src\ExplorerDialog.cs','src\Dialogs.cs','src\Vault.cs','src\VaultDialogs.cs','/resource:src\Main.xaml,Main.xaml')
+$app = $core + @('src\App.cs','src\Navigation.cs','src\FileView.cs','src\DragOut.cs','src\DropLocation.cs','src\ArchiveBar.cs','src\Editing.cs','src\Preview.cs','src\Theme.cs','src\Preferences.cs','src\OperationDefaults.cs','src\Extraction.cs','/resource:src\Preferences.xaml,Preferences.xaml','src\Batch.cs','src\Associations.cs','src\DefaultNavigation.cs','src\Formats.cs','src\Explorer.cs','src\ExplorerDialog.cs','src\Dialogs.cs','src\Vault.cs','src\VaultDialogs.cs')
 function Assert-ProcessExit {
     if ($LASTEXITCODE -ne 0) {throw "Process failed with exit code $LASTEXITCODE"}
 }
@@ -36,11 +39,18 @@ Copy-Item -LiteralPath "$target\$triple\release\moazip-core.exe" -Destination bu
 Copy-Item -LiteralPath "$target\$triple\release\moazip-core.exe" -Destination $dist -Force
 & $compiler @flags @wpf /out:build\Icon.exe tests\Icon.cs src\Formats.cs
 Assert-ProcessExit
-& .\build\Icon.exe
+& .\build\Icon.exe build $dist
 Assert-ProcessExit
 New-Item -ItemType Directory -Path "$dist\icons" -Force | Out-Null
 Copy-Item -Path 'build\icons\*.ico' -Destination "$dist\icons" -Force
+& "$net\MSBuild.exe" src\Markup.proj /nologo /verbosity:minimal
+Assert-ProcessExit
+function Get-MarkupResource([string]$name) {
+    "/resource:build\markup\MoaZip.g.resources,$name.g.resources"
+}
 if ($Test) {
+    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\Startup.exe tests\Startup.cs
+    Assert-ProcessExit
     & cargo test --release --locked --target $triple --manifest-path $manifest
     Assert-ProcessExit
     Copy-Item -LiteralPath 'vendor\7z.dll' -Destination build -Force
@@ -66,26 +76,26 @@ if ($Test) {
     Assert-ProcessExit
     & .\build\EncodingTest.exe
     Assert-ProcessExit
-    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\Render.exe /main:Render @app tests\Render.cs
+    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\Render.exe /main:Render (Get-MarkupResource 'Render') @app tests\Render.cs
     Assert-ProcessExit
-    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\QuickTest.exe /main:QuickTest @app tests\QuickTest.cs
+    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\QuickTest.exe /main:QuickTest (Get-MarkupResource 'QuickTest') @app tests\QuickTest.cs
     Assert-ProcessExit
     & .\build\QuickTest.exe
     Assert-ProcessExit
-    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\ShellDrop.exe /main:ShellDrop @app tests\ShellDrop.cs
+    & $compiler @flags @wpf /r:System.IO.Compression.dll /out:build\ShellDrop.exe /main:ShellDrop (Get-MarkupResource 'ShellDrop') @app tests\ShellDrop.cs
     Assert-ProcessExit
     & .\build\ShellDrop.exe
     Assert-ProcessExit
-    & $compiler @flags @wpf /win32manifest:tests\ExplorerTest.manifest /out:build\ExplorerTest.exe /main:ExplorerTest @app tests\ExplorerTest.cs
+    & $compiler @flags @wpf /win32manifest:tests\ExplorerTest.manifest /out:build\ExplorerTest.exe /main:ExplorerTest (Get-MarkupResource 'ExplorerTest') @app tests\ExplorerTest.cs
     Assert-ProcessExit
     & .\build\Render.exe
     Assert-ProcessExit
     & $compiler @flags /out:build\VaultTest.exe @core src\Vault.cs tests\VaultTest.cs
     Assert-ProcessExit
-    & $compiler @flags @wpf "/r:$net\WPF\UIAutomationProvider.dll" /out:build\Interaction.exe /main:Interaction @app tests\Interaction.cs
+    & $compiler @flags @wpf "/r:$net\WPF\UIAutomationProvider.dll" /out:build\Interaction.exe /main:Interaction (Get-MarkupResource 'Interaction') @app tests\Interaction.cs
     Assert-ProcessExit
 }
-& $compiler @flags @wpf /target:winexe /win32icon:src\Moa.ico "/out:$dist\MoaZip.exe" @app
+& $compiler @flags @wpf /define:MOAZIP_RELEASE /target:winexe /win32icon:src\Moa.ico "/out:$dist\MoaZip.exe" (Get-MarkupResource 'MoaZip') @app
 Assert-ProcessExit
 Copy-Item -LiteralPath 'vendor\7z.dll','README.md' -Destination $dist -Force
 Copy-Item -LiteralPath 'vendor\License.txt','vendor\copying.txt','vendor\7z2606-src.tar.xz' -Destination "$dist\licenses" -Force
@@ -107,7 +117,16 @@ foreach($pkg in $meta.packages) {
 }
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot "$dist\licenses\Rust-dependencies.txt"),$credits.ToString())
 $sysroot=(& rustc --print sysroot)
+Assert-ProcessExit
 Copy-Item -LiteralPath "$sysroot\share\doc\rust\COPYRIGHT-library.html" -Destination "$dist\licenses" -Force
-Compress-Archive -LiteralPath $dist -DestinationPath "dist\MoaZip-2.9.1-win-x64.zip" -Force
-Get-FileHash -LiteralPath "dist\MoaZip-2.9.1-win-x64.zip" | Format-List
+Compress-Archive -LiteralPath $dist -DestinationPath $package -Force
+Get-FileHash -LiteralPath $package | Format-List
+if ($Test) {
+    $previous = @{}
+    if ((Test-Path -LiteralPath 'dist\2.11\MoaZip') -and (Test-Path -LiteralPath 'dist\MoaZip-2.11-win-x64.zip')) {
+        $previous.PreviousVersion = '2.11'
+    }
+    & .\tests\DeployCurrent.ps1 -Version $version @previous
+}
+& .\deploy-current.ps1 -Version $version
 

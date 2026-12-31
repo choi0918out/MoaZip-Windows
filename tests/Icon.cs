@@ -8,7 +8,7 @@ using System.IO;
 using Moa;
 using System.Globalization;
 class Icon {
-    [STAThread] static void Main() {
+    [STAThread] static void Main(string[] outputs) {
         Window window;
         using(var f=File.OpenRead("src/Main.xaml")) window=(Window)XamlReader.Load(f);
         var logo=(Viewbox)((StackPanel)((Button)window.FindName("Home")).Content).Children[0];
@@ -17,6 +17,18 @@ class Icon {
             logo.Measure(new Size(size,size));logo.Arrange(new Rect(0,0,size,size));logo.UpdateLayout();
             return logo;
         });
+        foreach(string output in outputs) {
+            var directory=Directory.CreateDirectory(Path.Combine(output,"Associations"));
+            if((directory.Attributes & FileAttributes.ReparsePoint)!=0)
+                throw new IOException("설정 폴더의 연결을 확인하세요. "+directory.FullName);
+            foreach(string ext in Formats.Extensions) {
+                string path=Formats.AssociationPath(output,ext);
+                if(!File.Exists(path))File.Open(path,FileMode.CreateNew,FileAccess.Write).Dispose();
+                if(!Formats.IsAssociationFile(path))throw new IOException("설정용 파일을 확인하세요. "+path);
+            }
+            if(directory.GetFileSystemInfos().Length!=Formats.Extensions.Length)
+                throw new IOException("설정 폴더에 추가 항목이 있습니다. "+directory.FullName);
+        }
         Directory.CreateDirectory("build/icons");
         for(int i=0;i<Formats.Extensions.Length;i++) {
             string ext=Formats.Extensions[i];

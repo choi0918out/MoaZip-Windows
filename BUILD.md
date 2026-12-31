@@ -8,7 +8,7 @@ Windows x64, .NET Framework 4.8, PowerShell 7, Rust MSVC 도구 모음, Visual S
 $local = (Resolve-Path ..\build\rustenv).Path
 $env:CARGO_HOME = "$local\cargo"
 $env:RUSTUP_HOME = "$local\rustup"
-$env:CARGO_TARGET_DIR = "$local\target"
+$env:CARGO_TARGET_DIR = "$PWD\build\target210"
 $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 ~~~
 
@@ -18,12 +18,57 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 .\build.ps1 -Test
 ~~~
 
-- 빌드 스크립트는 vendor의 공식 파일 해시를 확인하고 WPF 아이콘을 만든 뒤 C# 컴파일러로 빌드합니다. 결과는 dist\2.9.1\MoaZip\MoaZip.exe 및 dist\MoaZip-2.9.1-win-x64.zip입니다. 테스트를 생략하려면 -Test를 빼세요.
+## 보관본과 실행 폴더
+
+빌드 스크립트는 vendor 파일의 해시를 확인하고 WPF 아이콘과 실행 파일을 만듭니다. 테스트를 생략하려면 `-Test`를 빼세요. 두 경우 모두 빌드와 ZIP 패키징이 성공하면 마지막에 실행 폴더를 갱신합니다.
+
+- 평소 실행하거나 바로 가기로 지정할 경로는 `dist\Current\MoaZip.exe`입니다. 버전이 바뀌어도 경로는 같습니다.
+- 2.11.1 보관본은 `dist\2.11.1\MoaZip`과 `dist\MoaZip-2.11.1-win-x64.zip`입니다. 같은 버전을 다시 빌드하면 이 두 결과물이 갱신됩니다.
+- `deploy-current.ps1`은 별도 임시 폴더에 전체 파일을 복사하고 ZIP과 파일별 SHA-256을 대조합니다. 검증 후 기존 Current를 옮기고 새 폴더를 배치합니다. 교체 실패 시 기존 폴더를 복원합니다. Windows 파일 연결과 설정은 변경하지 않습니다.
+
+배치만 실패했다면 모아집과 파일을 사용하는 프로그램을 닫으세요. 탐색기가 DLL을 사용 중이면 탐색기를 다시 시작한 뒤 시도하세요. 양쪽 폴더에 개인 파일이나 정션을 두지 마세요. 추가 항목을 따로 보관하고 보관본과 ZIP이 일치하는지 확인한 후, PowerShell 7에서 해당 버전으로 배치만 재시도할 수 있습니다.
+
+~~~powershell
+.\deploy-current.ps1 -Version 2.11.1
+~~~
+
+`-Test`는 `build` 아래 임시 사본으로 배치와 실패 시 보존을 검사합니다. 2.11 보관 폴더와 ZIP이 모두 있으면 28개에서 46개로 교체하는 검사도 자동으로 수행합니다. `.\tests\DeployCurrent.ps1 -Version 2.11.1 -PreviousVersion 2.11`로 이 검사만 다시 실행할 수 있습니다. 이후 배포 파일 구성이 달라지면 `deploy-current.ps1`의 허용 목록을 갱신하고 이전 버전의 Current도 인식하도록 호환성을 확인하세요.
+
+## 구성과 기능 테스트
+
 - src\SevenZip.cs는 7z.dll과 연결하는 x64 COM 인터페이스입니다. Archive.cs와 Volumes.cs가 파일 처리를, Main.xaml, App.cs, Dialogs.cs가 화면과 작업 흐름을 담당합니다.
 - tests\Smoke.cs는 파일 비교, 비밀번호, 외부 7-Zip 호환성, 분할 파일 누락, 취소, 인터넷 출처 표시 및 손상된 파일 처리를 시험합니다. 출처 표시 시험에는 NTFS가 필요합니다. makecab.exe가 있으면 CAB 시험도 수행합니다.
 - RAR 시험은 선택 사항입니다. [SharpCompress 공개 테스트 자료](https://github.com/adamhathcock/sharpcompress/tree/master/tests/TestArchives/Archives) 중 Rar.comment.rar와 Rar5.rar를 각각 build\sample.rar, build\sample5.rar로 저장한 경우 실행합니다. 자료는 재배포 ZIP에서 제외했습니다. 파일 내용 중 텍스트 항목만 디스크에 풀고 크기를 검사합니다.
 - tests\Render.cs는 첫 화면, 새 압축, 파일 목록을 build 폴더에 PNG로 렌더링하고 검색을 확인합니다. 일반 ZIP을 만든 후 화면에 Rust 엔진 표시가 나오는지 확인합니다.
 - 대화상자 테스트는 데스크톱 세션에서 .\build\Interaction.exe로 따로 실행하세요. 도움말과 비밀번호 입력, 선택 풀기 위치 대화상자를 자동으로 열고 닫습니다.
+
+## 2.11 시작 경로 및 측정
+
+- .NET Framework의 MSBuild와 src\Markup.proj가 Main.xaml을 BAML로 변환합니다. 실행 파일마다 어셈블리 이름에 맞춘 리소스를 포함합니다. UI 스레드가 화면을 구성하는 동안 별도 작업이 기본 글꼴과 압축 목록을 준비합니다. 창이 열릴 때 목록이 준비되지 않았거나 비밀번호가 필요하면 같은 작업을 기존 진행 화면으로 넘깁니다.
+- 배포본 두 개를 dist\2.10.1\MoaZip과 dist\2.11\MoaZip에 두고 아래 명령을 실행하세요. 각 시나리오에서 양쪽의 첫 실행(0회차)을 제외하고 회차마다 순서를 바꿉니다. 시작 화면과 루트에 고정 시드 난수 데이터 1 KiB씩 담은 파일 100개 및 5,000개의 ZIP을 비교합니다. 각 실행은 새 프로세스이며 ZIP은 `--explorer open`을 사용합니다.
+
+~~~powershell
+.\build\Startup.exe 8 | Tee-Object build\startup211.csv
+~~~
+
+- window_ms는 Process.Start 직전부터 해당 PID에 속한 표시 창의 제목(압축 파일명 또는 모아집), 입력 대기, WM_NULL 응답을 확인할 때까지입니다. verified_ms는 같은 시작점에서 UI Automation으로 시작 화면의 열기 버튼 또는 목록 행 수, 첫 셀 표시와 첫 행 선택 기능까지 확인한 시간입니다. 이 지표에는 자동화 호출 비용도 들어갑니다. 이어서 첫 행을 실제로 선택해 성공한 경우만 행을 기록합니다. 선택 명령의 반환 대기와 창 닫기는 두 시간에 포함하지 않습니다. 오류 발생 시 종료 코드 1로 중단합니다.
+
+## 기본 앱과 더블클릭
+
+- 표시 버전은 2.11.1, 어셈블리는 2.11.1.0, Rust 패키지는 2.11.1입니다. 배포용 실행 파일만 MOAZIP_RELEASE를 정의합니다. 테스트 빌드는 기본적으로 파일 연결과 탐색기 메뉴 모두 build 아래의 [독립적인 임시 레지스트리 하이브](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regloadappkeyw)만 허용합니다. Windows 설정 실행과 기본 앱 조회는 테스트용 함수로 대체합니다.
+- src\Associations.cs에서 선택한 확장자의 ProgID와 OpenWithProgids, Capabilities를 등록합니다. 기본 앱은 설정용 파일 속성에서 사용자가 변경합니다. 보조 버튼을 누르면 [Windows 설정](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)을 엽니다. Windows 10은 기본 앱 페이지, Windows 11은 registeredAppUser를 사용합니다. 창 복귀와 새로 고침 시 AssocQueryString으로 실제 연결과 실행 경로를 다시 확인합니다.
+- Windows 10에서 보조 버튼을 누르면 src\DefaultNavigation.cs가 백그라운드 스레드에서 UI Automation으로 파일 형식별 목록을 탐색합니다. 설정 창의 포커스와 프로세스, 정확한 확장자와 해당 행의 버튼을 확인합니다. 최대 9초 동안만 새 동작을 요청하며 앱 선택과 확정은 사용자가 합니다. 자동 이동은 Windows가 제공하는 접근성 정보에 따라 제한될 수 있습니다.
+- tests\Icon.cs가 Formats.Extensions의 18개 형식에 맞춰 테스트 및 배포 폴더에 Associations\MoaZip-Default.*를 만듭니다. 배포 검사에서는 2.11.1부터 이 경로의 파일만 크기가 0이어야 합니다. 기존 배포본의 파일 목록과 새 배포본의 파일 목록을 따로 검사합니다.
+- 기본 앱 변경 버튼은 현재 실행 파일 기준으로 설정용 파일의 위치와 크기, 경로 내 재분석 지점을 검사하고 [SHObjectProperties](https://learn.microsoft.com/ko-kr/windows/win32/api/shlobj_core/nf-shlobj_core-shobjectproperties)를 SHOP_FILEPATH로 호출합니다. 파일을 선택하거나 실행하지 않습니다. 테스트 빌드에서는 속성 호출을 대체하고 설정 창 자동화 코드를 제외합니다. ExplorerTest의 --associations는 18종 설정 경로, 누락과 오염, 단일 후보 등록, 잘못된 확장자, 다른 행의 버튼, 포커스 이탈, 시간 제한과 경로 변경 거절을 검사합니다.
+- 빌드 후 프로젝트 폴더에서 아래 두 명령을 실행하세요. ExplorerTest는 형식별 등록과 보존, 이전 경로 변경·취소, 해제 보호, 우클릭을 검사합니다. Interaction은 ZIP 우선 선택, RAR 파일 속성 및 Windows 설정 버튼 분리, 기본 앱 다시 확인, ZIP·7Z의 직접 전달과 --explorer open 및 compose, 일반 파일 압축 동작을 검사합니다. 화면은 build\defaults2111-light.png와 build\defaults2111-dark.png에 저장됩니다.
+
+~~~powershell
+.\build\ExplorerTest.exe
+.\build\Interaction.exe
+~~~
+
+- 파일 연결 관련 검사만 실행하려면 두 명령 각각에 --associations를 붙입니다. 전체 Interaction 검사의 비밀번호 저장에는 Windows 사용자 프로필과 DPAPI가 필요합니다.
+- 일반 PC에서 이전 메뉴 검사 환경을 재현하려면 ExplorerTest.exe --temporary-key를 사용합니다. 이 옵션만 독립 하이브 대신 HKCU\Software\MoaZipTest- 뒤에 새 GUID를 붙인 임시 키를 만들고 종료 시 삭제합니다. 테스트 빌드는 실제 계정의 연결이나 메뉴 등록 위치를 사용할 수 없습니다.
 
 ## 2.9.1 다중 선택 메뉴 표시 시점
 
@@ -95,14 +140,14 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 
 - src\Batch.cs가 파일 단위로 기존 작업 처리기를 호출하고 완료, 실패, 건너뜀 및 취소를 기록합니다. 작업 방식과 저장 위치가 유지되면 완료된 행을 다시 처리하지 않습니다. 파일 내부 병렬 처리는 기존 설정을 따릅니다.
 - src\Formats.cs와 tests\Icon.cs에서 18종의 아이콘을 생성합니다. 각 ICO에는 16, 24, 32, 48, 64, 128, 256픽셀 이미지가 포함됩니다. 배포 폴더에 icons를 함께 두세요.
-- src\Associations.cs는 HKCU\Software 아래 RegisteredApplications, MoaZip\Capabilities, Classes의 전용 ProgID와 OpenWithProgids에 등록합니다. [Windows 설정](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)에서 사용자가 직접 선택합니다. UserChoice를 수정하지 않습니다.
+- src\Associations.cs는 HKCU\Software 아래 RegisteredApplications, MoaZip\Capabilities, Classes의 전용 ProgID와 OpenWithProgids에 선택한 형식만 등록합니다. [Windows 설정](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)에서 사용자가 직접 선택합니다. UserChoice를 수정하지 않습니다.
 - Render.exe가 일괄 처리 네 방식과 손상 후 재시도, 취소, 화면 전환을 검사합니다. 별도 실행하는 ExplorerTest.exe는 임시 키에서 연결 등록, 이동, 해제 및 다른 앱 설정 보존을 검증합니다. Interaction.exe는 저장된 비밀번호 적용, 개별 건너뛰기 및 전체 취소를 확인합니다.
 
 ## 1.8 탐색기 연동과 빠른 작업
 
 - src\Explorer.cs가 현재 계정의 HKCU\Software\Classes 아래 *\shell 및 Directory\shell에 선택한 모아집 동사만 등록합니다. [Windows 정적 메뉴](https://learn.microsoft.com/en-us/windows/win32/shell/context-menu-handlers)와 [단일 선택 모델](https://learn.microsoft.com/en-us/windows/win32/shell/how-to-employ-the-verb-selection-model)을 사용합니다. 기본 앱 연결은 유지됩니다. 2.8부터 ZIP·7Z의 파일명 표시를 켜면 해당 항목만 동적으로 표시됩니다. 프로그램 경로와 파일 경로는 각각 따옴표로 묶고, 인수는 --explorer, 허용된 작업 ID, 경로 순서입니다. 비밀번호는 인수로 전달하지 않습니다.
 - src\ExplorerDialog.cs에서 메뉴를 설정합니다. 1.8의 Publish는 검사가 끝난 임시 폴더에서 실제로 생성된 최상위 항목 수를 확인합니다. 2.1부터 src\OutputPlan.cs에서 사용자가 선택한 방식으로 중복 항목을 처리합니다.
-- -Test로 tests\QuickTest.cs의 자동 분류, 이름 충돌, 취소, 암시적 폴더 검사를 실행합니다. 빌드 후 .\build\ExplorerTest.exe를 따로 실행하면 HKCU\Software\MoaZipTest-임의값에 시험용 키를 만들고 [SHCreateDefaultContextMenu](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shcreatedefaultcontextmenu)로 메뉴와 하위 항목을 확인한 뒤 시험용 키를 삭제합니다. 실제 탐색기 메뉴를 등록하지 않습니다. Interaction.exe에서는 설정 창을 열고 적용 없이 취소하며 암호화한 파일의 알아서 풀기도 확인합니다.
+- -Test로 tests\QuickTest.cs의 자동 분류, 이름 충돌, 취소, 암시적 폴더 검사를 실행합니다. 빌드 후 .\build\ExplorerTest.exe를 따로 실행하면 격리된 시험용 하이브에서 [SHCreateDefaultContextMenu](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shcreatedefaultcontextmenu)로 메뉴와 하위 항목을 확인한 뒤 시험용 키를 삭제합니다. 실제 탐색기 메뉴를 등록하지 않습니다. Interaction.exe에서는 설정 창을 열고 적용 없이 취소하며 암호화한 파일의 알아서 풀기도 확인합니다.
 
 ## ZIP 파일명 인코딩
 

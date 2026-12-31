@@ -126,7 +126,41 @@ class Interaction {
             Click((Button)view.FindName("Page4"));
             if(((Panel)view.FindName("DefaultTypes")).Children.Count!=18 || !((Button)view.FindName("MakeDefault")).IsEnabled ||
                 ((Button)view.FindName("Reset")).Visibility!=Visibility.Collapsed)throw new Exception("Default app page");
-            Picture(view,"defaults25");
+            var choices=((Panel)view.FindName("DefaultTypes")).Children.Cast<RadioButton>().ToArray();
+            var change=(Button)view.FindName("MakeDefault");
+            var status=(TextBlock)view.FindName("DefaultSummary");
+            var guide=(TextBlock)view.FindName("DefaultHint");
+            var settings=(Button)view.FindName("OpenDefaultSettings");
+            if(!settings.IsVisible || (string)settings.Content!="Windows 설정 열기")throw new Exception("Windows settings shortcut");
+            if(choices.Single(c=>c.IsChecked==true)!=choices[0] || (string)change.Content!="ZIP 기본 앱 변경" ||
+                !guide.Text.Contains(".zip"))throw new Exception("ZIP priority");
+            ((RadioButton)((Panel)view.FindName("Themes")).Children[1]).IsChecked=true;
+            choices[2].IsChecked=true;
+            Picture(view,"defaults2111-light");
+            if(Window.GetWindow(view).ActualHeight>=606 && Window.GetWindow(view).ActualWidth>=780 &&
+                ((ScrollViewer)view.FindName("PageScroll")).ScrollableHeight>0)throw new Exception("Unexpected default page scrolling");
+            if(choices.Count(c=>c.IsChecked==true)!=1 || !guide.Text.Contains(".rar") ||
+                !guide.Text.Contains("연결 프로그램 → 변경 → 모아집 → 확인") ||
+                (string)change.Content!="RAR 기본 앱 변경")throw new Exception("Single format");
+            string launched=null,shown=null;
+            Associations.TestLaunch=uri=>launched=uri;
+            Associations.TestProperties=path=>shown=path;
+            Click(change);
+            if(launched!=null || shown!=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Associations","MoaZip-Default.rar") ||
+                !status.Text.Contains("다른 압축 앱"))throw new Exception("Registration cannot report success");
+            using(var table=ShellRegistration.User.OpenSubKey(@"Software\MoaZip\Capabilities\FileAssociations"))
+                if(table.ValueCount!=1 || table.GetValue(".rar")==null)throw new Exception("Wrong format");
+            shown=null;
+            Click(settings);
+            if(launched!=Associations.SettingsUri(Associations.Windows11) || shown!=null)throw new Exception("Settings fallback");
+            ((RadioButton)((Panel)view.FindName("Themes")).Children[2]).IsChecked=true;
+            Picture(view,"defaults2111-dark");
+            Associations.TestQuery=(ext,field)=>ext=="rar" && field==Associations.Field.ProgId?Associations.Id(ext):
+                field==Associations.Field.FriendlyName?"파일 탐색기":null;
+            Click((Button)view.FindName("RefreshDefaults"));
+            if(!status.Text.Contains("모아집") || choices[2].IsChecked!=true || !guide.Text.Contains("목록") ||
+                !change.IsEnabled)throw new Exception("Refresh");
+            Console.WriteLine("RAR properties, fallback and refreshed default PASS");
             Click((Button)view.FindName("Page3"));
             ((RadioButton)((Panel)view.FindName("Layouts")).Children[1]).IsChecked=true;
             ((RadioButton)((Panel)view.FindName("IconChoices")).Children[1]).IsChecked=true;
@@ -200,8 +234,77 @@ class Interaction {
         app.Switch(0);
         Console.WriteLine("Edit cancellation, duplicate prompt, folder refresh, multi-delete and original files PASS");
     }
-    [STAThread] static int Main(){
+    static void CheckOpen(App app,string root) {
+        string folder=Directory.CreateDirectory(Path.Combine(root,"더블클릭 테스트")).FullName;
+        string input=Path.Combine(folder,"한글 & 공백.txt");
+        File.WriteAllText(input,"sample");
+        var table=(DataGrid)app.Window.FindName("List");
+        foreach(string[] args in new[]{new[]{input},new[]{"--explorer","compose",input}}) {
+            app.Switch(0);app.Start(args);
+            if(((FrameworkElement)app.Window.FindName("WriteBar")).Visibility!=Visibility.Visible || table.Items.Count!=1)
+                throw new Exception("Plain file should compose");
+        }
+        foreach(string format in new[]{"ZIP","7z"}) {
+            string archive=Path.Combine(folder,"문서 & 자료."+format);
+            Archive.Create(new[]{input},archive,1,new Job());
+            File.Delete(input);
+            var before=Directory.GetFileSystemEntries(folder);
+            foreach(string[] args in new[]{new[]{archive},new[]{"--explorer","open",archive},new[]{"--explorer","compose",archive}}) {
+                app.Switch(0);app.Start(args);
+                Wait(()=>table.Items.Count==1 && ((Border)app.Window.FindName("Shade")).Visibility==Visibility.Collapsed);
+                if(((FrameworkElement)app.Window.FindName("ReadBar")).Visibility!=Visibility.Visible ||
+                    ((Entry)table.Items[0]).Name!=Path.GetFileName(input) || !before.SequenceEqual(Directory.GetFileSystemEntries(folder)))
+                    throw new Exception("Archive should open a listing without extraction");
+            }
+            app.Switch(0);
+            File.WriteAllText(input,"sample");
+        }
+        Console.WriteLine("Direct, open and legacy compose list ZIP and 7Z without extraction, ordinary files compose PASS");
+    }
+    static void StartupOpen(string root) {
+        string home=Directory.CreateDirectory(Path.Combine(root,"startup")).FullName;
+        string input=Path.Combine(home,"자료.txt"),zip=Path.Combine(home,"자료.ZIP"),locked=Path.Combine(home,"보호.7z");
+        string folder=Directory.CreateDirectory(Path.Combine(home,"폴더.zip")).FullName;
+        File.WriteAllText(input,"sample");
+        Archive.Create(new[]{input},zip,1,new Job());
+        Archive.Create(new[]{input},locked,1,new Job{Secret="test-password"});
+        foreach(string[] args in new[]{new[]{zip},new[]{"--explorer","open",zip},new[]{"--explorer","compose",zip},
+                                      new[]{input},new[]{"--explorer","compose",folder},new[]{"--explorer","open",locked}}) {
+            string source=args.Last();
+            bool compose=source==folder || source==input;
+            var app=new App(new Vault(home),Path.Combine(home,"performance.txt"),args);
+            var win=app.Window;
+            var grid=(DataGrid)win.FindName("List");
+            var prompt=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(30)};
+            bool answered=false;
+            prompt.Tick+=delegate {
+                var dialog=win.OwnedWindows.OfType<Window>().FirstOrDefault(d=>d.IsVisible);
+                if(dialog==null)return;
+                if(answered)throw new Exception("Repeated password prompt");
+                answered=true;
+                var body=(StackPanel)dialog.Content;
+                body.Children.OfType<PasswordBox>().Single().Password="test-password";
+                Click(body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Last());
+            };
+            if(source==locked)prompt.Start();
+            try {
+                win.ShowInTaskbar=false;win.ShowActivated=false;win.WindowState=WindowState.Minimized;win.Show();
+                Wait(()=>grid.Items.Count==1 && ((Border)win.FindName("Shade")).Visibility==Visibility.Collapsed);
+                if((source==locked)!=answered || ((FrameworkElement)win.FindName(compose?"WriteBar":"ReadBar")).Visibility!=Visibility.Visible ||
+                   ((Entry)grid.Items[0]).Name!=Path.GetFileName(source==folder?folder:input))
+                    throw new Exception("Startup path failed: "+source);
+                app.Switch(0);
+                if(((FrameworkElement)win.FindName("Start")).Visibility!=Visibility.Visible)throw new Exception("Return home");
+            } finally {prompt.Stop();win.Close();}
+        }
+        Console.WriteLine("Startup direct, Explorer open, legacy compose, plain file, ZIP-named folder, encrypted header and home PASS");
+    }
+    [STAThread] static int Main(string[] args){
+        string temp=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","hive-"+Guid.NewGuid().ToString("N"))).FullName;
         try {
+            ShellRegistration.OpenTestHive(temp);
+            Associations.TestQuery=(ext,field)=>field==Associations.Field.FriendlyName?
+                (ext=="zip"?"파일 탐색기":ext=="7z" || ext=="rar"?"다른 압축 앱":null):null;
             new Application();SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             string root=Path.Combine(Environment.CurrentDirectory,"build","ui-"+Guid.NewGuid().ToString("N"));
             var vault=new Vault(Path.Combine(root,"state"));
@@ -209,6 +312,8 @@ class Interaction {
             w.ShowInTaskbar=false;w.ShowActivated=false;w.WindowState=WindowState.Minimized;w.Show();
             Directory.CreateDirectory(root);
             PreferencesTest(app,root);
+            CheckOpen(app,root);
+            StartupOpen(root);
             EditInteraction(app,root);
             NextDialog(b=>{
                 var master=(CheckBox)b.Children.OfType<Border>().First().Child;
@@ -227,9 +332,18 @@ class Interaction {
             },true);
             Click((Button)w.FindName("Explorer"));
             Console.WriteLine("Explorer options UI and cancel PASS");
-            NextDialog(b=>{Picture(b,"connections19");});
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(delegate {
+                var win=Application.Current.Windows.OfType<Window>().Single(d=>d.Owner==w);
+                var view=(FrameworkElement)win.Content;
+                if(!((StackPanel)view.FindName("Panel4")).IsVisible)throw new Exception("Unified settings shortcut");
+                win.Close();
+            }));
             Click((Button)w.FindName("Associations"));
             Console.WriteLine("Association settings preview PASS");
+            if(args.Contains("--associations")) {
+                w.Close();Directory.Delete(root,true);
+                return 0;
+            }
             NextDialog(b=>{
                 var combo=b.Children.OfType<ComboBox>().Single();
                 if(combo.SelectedIndex!=0)throw new Exception("Expected auto");
@@ -316,6 +430,8 @@ class Interaction {
             Console.WriteLine("Protected inner archive, preview, destination and return PASS");
             NextDialog(b=>{});
             Click((Button)w.FindName("Help"));
+            // Surface a missing Windows profile before the modal password-save flow.
+            System.Security.Cryptography.ProtectedData.Protect(new byte[]{0},null,System.Security.Cryptography.DataProtectionScope.CurrentUser);
             app.Receive(new[]{root+"\\보호.7z"});
             var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(60)};
             timer.Tick+=delegate {
@@ -460,5 +576,9 @@ class Interaction {
             Console.WriteLine("Master setup, locking and UI unlock PASS");
             w.Close(); Directory.Delete(root,true);return 0;
         } catch(Exception e) {Console.WriteLine(e);return 1;}
+        finally {
+            if(ShellRegistration.User!=null)ShellRegistration.User.Dispose();
+            Directory.Delete(temp,true);
+        }
     }
 }

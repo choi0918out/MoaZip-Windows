@@ -25,7 +25,7 @@ namespace Moa {
             AddArchiveMenu("파일(F)","열기|Open","새로 압축|New","전체 풀기|All","선택 풀기|Selected","알아서 풀기|Smart","처음 화면|Home");
             AddArchiveMenu("편집(E)","파일 추가…|EditAdd","폴더 추가…|EditFolder","선택 삭제|EditDelete","모두 선택|select","선택 해제|clear","선택 반전|invert");
             AddArchiveMenu("찾기(I)","파일 검색|search","검색 지우기|ClearQuery");
-            AddArchiveMenu("설정(S)","환경 설정|Preferences","기본 앱 설정|defaults","성능 설정|Performance","파일 연결 관리|Associations","탐색기 연동|Explorer");
+            AddArchiveMenu("설정(S)","환경 설정|Preferences","기본 앱 설정|defaults","성능 설정|Performance","탐색기 연동|Explorer");
             AddArchiveMenu("보기(V)","미리보기|PreviewItem","목록 전환|ViewMode","상위 폴더|UpFolder","최상위로 이동|ArchiveRoot","코드페이지|CodePage");
             AddArchiveMenu("도구(T)","무결성 검사|Test","비밀번호 관리|Vault","일괄 작업|StartBatch");
             AddArchiveMenu("도움말(A)","사용법과 프로그램 정보|Help");

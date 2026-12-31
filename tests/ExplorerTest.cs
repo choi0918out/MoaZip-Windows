@@ -135,16 +135,105 @@ class ExplorerTest {
             foreach(IntPtr id in ids)Marshal.FreeCoTaskMem(id);
         }
     }
-    static void CheckAssociations(RegistryKey key) {
+    static void CheckNavigation() {
+        Check(DefaultNavigation.FileLink("SettingsPageAppsDefaultsFileExtensionView_HyperlinkButton","") &&
+            DefaultNavigation.FileLink("","파일 형식별 기본 앱 선택") &&
+            !DefaultNavigation.FileLink("SettingsPageAppsDefaultsProtocolView","프로토콜별 기본 앱 선택"),"Settings link");
+        foreach(string ext in Formats.Extensions)
+            Check(DefaultNavigation.Target(ext,"."+ext.ToUpperInvariant(),"item_ExtensionTextBlock"),"Exact label "+ext);
+        foreach(string label in new[]{"zip",".zipx",".zip.001"," .zip",".zip 파일",".7z"})
+            Check(!DefaultNavigation.Target("zip",label,"ExtensionTextBlock"),"Reject "+label);
+        Check(!DefaultNavigation.Target("zip",".zip","ExtensionDescriptionTextBlock") &&
+            !DefaultNavigation.Target("001",".001","ExtensionTextBlock"),"Ignore descriptions and unsupported types");
+        const string picker="item_currentDefaultButton";
+        Check(DefaultNavigation.Picker(picker,1,1,true,true) && !DefaultNavigation.Picker("ChangeDefaultButton",1,1,true,true)
+            && !DefaultNavigation.Picker(picker,2,1,true,true) && !DefaultNavigation.Picker(picker,1,2,true,true)
+            && !DefaultNavigation.Picker(picker,1,1,false,true) && !DefaultNavigation.Picker(picker,1,1,true,false),"One visible picker");
+        IntPtr window=new IntPtr(1);
+        Check(DefaultNavigation.Active(window,window,1,1,500) && !DefaultNavigation.Active(window,new IntPtr(2),1,1,500)
+            && !DefaultNavigation.Active(window,window,1,2,500) && !DefaultNavigation.Active(window,window,1,1,9000)
+            && !DefaultNavigation.Active(IntPtr.Zero,IntPtr.Zero,1,1,500),"Lost focus, superseded, timed out");
+        double low=0,high=100;
+        Check(DefaultNavigation.Next("zip",".001",".7z",0,ref low,ref high)==100 &&
+            DefaultNavigation.Next("zip",".zoo",".zz",100,ref low,ref high)==50 &&
+            DefaultNavigation.Next("zip",".m",".n",50,ref low,ref high)==75 &&
+            DefaultNavigation.Next("zip",".z",".zzz",75,ref low,ref high)<0,"Bounded list search");
+        Console.WriteLine("Windows 10 target, picker, foreground and scroll guards PASS");
+    }
+    static void CheckAssociations(RegistryKey key,string root) {
         string exe=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"테스트 프로그램.exe");
         var links=new Associations(key,exe);
         Check(links.Installed==null,"Opt in only");
         using(var ext=key.CreateSubKey(@"Software\Classes\.zip"))ext.SetValue("","Other.Handler");
         using(var other=key.CreateSubKey(@"Software\Classes\.zip\OpenWithProgids"))other.SetValue("Other.Prog","keep");
-        bool launched=false;
-        links.SetUpDefault(()=>launched=links.Here && links.SettingsUri=="ms-settings:defaultapps?registeredAppUser="+Uri.EscapeDataString("모아집"));
-        Check(launched,"Direct default app settings");
-        Check(links.Here,"Install path");
+        bool blocked=false;
+        try {new Associations(Registry.CurrentUser,exe);}catch(InvalidOperationException){blocked=true;}
+        Check(blocked,"Test process cannot register real associations");
+        blocked=false;
+        try {new ExplorerMenu(Registry.CurrentUser,exe);}catch(InvalidOperationException){blocked=true;}
+        Check(blocked,"Test process cannot register real context menus");
+        Check(Associations.SettingsUri(true)=="ms-settings:defaultapps?registeredAppUser="+Uri.EscapeDataString("모아집") &&
+            Associations.SettingsUri(false)=="ms-settings:defaultapps","Windows settings URIs");
+        Check(Associations.Guide("rar",false).Contains("연결 프로그램 → 변경 → 모아집 → 확인"),"Properties instructions");
+        string launched=null,shown=null;
+        Associations.TestLaunch=uri=>launched=uri;
+        Associations.TestProperties=path=>shown=path;
+        foreach(string ext in new[]{"001","../zip","rar.exe",null}) {
+            blocked=false;
+            try {links.SetUpFromFile(null,ext,null);}catch(ArgumentException){blocked=true;}
+            Check(blocked && shown==null && links.Installed==null,"Invalid extension "+ext);
+        }
+        var damaged=new Associations(key,Path.Combine(root,"MoaZip.exe"));
+        string sample=Path.Combine(root,"Associations","MoaZip-Default.rar");
+        Directory.CreateDirectory(Path.GetDirectoryName(sample));
+        foreach(string kind in new[]{"missing","nonempty","directory"}) {
+            if(kind=="nonempty")File.WriteAllText(sample,"keep");
+            if(kind=="directory")Directory.CreateDirectory(sample);
+            blocked=false;
+            try {damaged.SetUpFromFile(null,"rar",null);}
+            catch(IOException e){blocked=e.Message.Contains("Windows 설정 열기");}
+            Check(blocked && shown==null && links.Installed==null && launched==null,"Invalid settings file "+kind);
+            if(kind=="nonempty") {
+                Check(File.ReadAllText(sample)=="keep","Preserve unexpected contents");
+                File.Delete(sample);
+            }
+        }
+        links.SetUpFromFile(null,"zip",null);
+        Check(links.Here && launched==null && shown==Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+            "Associations","MoaZip-Default.zip"),"Properties only");
+        using(var table=key.OpenSubKey(@"Software\MoaZip\Capabilities\FileAssociations"))
+            Check(table.ValueCount==1 && table.GetValue(".zip")!=null,"Single file registration");
+        links.Unregister();
+        links.SetUpDefault("zip");
+        Check(links.Here && launched==Associations.SettingsUri(Associations.Windows11),"Registration before launch");
+        using(var table=key.OpenSubKey(@"Software\MoaZip\Capabilities\FileAssociations"))
+            Check(table.ValueCount==1 && (string)table.GetValue(".zip")==Associations.Id("zip") &&
+                key.OpenSubKey(@"Software\Classes\.7z")==null,"Only selected extension");
+        Associations.TestQuery=(ext,field)=>field==Associations.Field.FriendlyName?"다른 앱":null;
+        Check(!links.Read("zip").Current && links.Read("zip").Application=="다른 앱","Registration is not a default");
+        Associations.TestQuery=(ext,field)=>ext=="zip" && field==Associations.Field.ProgId?Associations.Id(ext):null;
+        Check(links.Read("zip").Current && !links.Read("7z").Current,"Effective default check");
+        bool refused=false;
+        try {links.Unregister();}catch(IOException){refused=true;}
+        Check(refused && links.Here,"Protect active defaults");
+        using(var cmd=key.OpenSubKey(@"Software\Classes\MoaZip.Archive.zip\shell\open\command",true))
+            cmd.SetValue("","old command");
+        links.SetUpFromFile(null,"rar",null);
+        Check(!links.Read("zip").Current,"Do not overwrite another extension or trust a stale command");
+        links.SetUpDefault("zip");
+        Check(links.Read("zip").Current,"Repair selected command");
+        Associations.TestQuery=null;
+        refused=false;
+        try {links.SetUpDefault("001");}catch(ArgumentException){refused=true;}
+        Check(refused,"Unsupported extension");
+        launched=null;
+        foreach(string ext in Formats.Extensions) {
+            shown=null;
+            links.SetUpFromFile(null,ext,null);
+            Check(links.Here && launched==null && shown==Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                "Associations","MoaZip-Default."+ext) && new FileInfo(shown).Length==0,"Properties only "+ext);
+        }
+        Console.WriteLine("18 properties paths, missing/changed files and isolated registration PASS");
         using(var apps=key.OpenSubKey(@"Software\RegisteredApplications"))
         using(var table=key.OpenSubKey((string)apps.GetValue("모아집")+@"\FileAssociations")) {
             Check(table.ValueCount==18 && table.GetValue(".001")==null,"Extensions");
@@ -165,29 +254,44 @@ class ExplorerTest {
             }
         }
         var relocated=new Associations(key,Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"다른 경로.exe"));
-        relocated.Apply(true);
+        shown=null;
+        relocated.SetUpFromFile(null,"zip",()=>false);
+        Check(shown==null && links.Here,"Cancel relocation before properties");
+        refused=false;
+        try {relocated.SetUpDefault("zip");}catch(IOException){refused=true;}
+        Check(refused && links.Here,"Explicit relocation");
+        launched=null;
+        relocated.SetUpDefault("zip",()=>false);
+        Check(launched==null && links.Here,"Cancel relocation without launching settings");
+        relocated.SetUpDefault("zip",()=>true);
+        Check(launched!=null,"Confirmed relocation launches settings");
         Check(!links.Here && relocated.Here,"Relocate");
-        relocated.Apply(false);
+        using(var cmd=key.OpenSubKey(@"Software\Classes\MoaZip.Archive.7z\shell\open\command"))
+            Check(((string)cmd.GetValue("")).Contains("다른 경로.exe"),"Relocate existing commands");
+        relocated.Unregister();
         using(var ext=key.OpenSubKey(@"Software\Classes\.zip"))
         using(var list=ext.OpenSubKey("OpenWithProgids")) {
             Check((string)ext.GetValue("")=="Other.Handler" && list.ValueCount==1 && (string)list.GetValue("Other.Prog")=="keep","Preserve other handlers");
         }
         Check(links.Installed==null && key.OpenSubKey(@"Software\Classes\MoaZip.Archive.zip")==null,"Remove");
         using(var conflict=key.CreateSubKey(@"Software\Classes\MoaZip.Archive.zip"))conflict.SetValue("","foreign");
-        bool refused=false;
-        try {links.Apply(true);}catch(IOException){refused=true;}
+        refused=false;
+        try {links.SetUpDefault("zip");}catch(IOException){refused=true;}
         Check(refused && links.Installed==null,"Foreign handler");
         Console.WriteLine("18 types, multi-size icons, relocation, unregistration and preservation PASS");
     }
-    [STAThread] static int Main() {
-        string tmp="MoaZipTest-"+Guid.NewGuid().ToString("N");
-        string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build",tmp)).FullName;
-        string sub=@"Software\"+tmp;
+    [STAThread] static int Main(string[] args) {
+        Guid idForTest=Guid.NewGuid();
+        string tmp="MoaZipTest-"+idForTest.ToString("N");
+        bool useTempKey=args.Contains("--temporary-key");
         bool created=false;
+        string root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build",tmp)).FullName;
         try {
-            using(var key=Registry.CurrentUser.CreateSubKey(sub)) {
-                created=true;
-                CheckAssociations(key);
+            using(var key=useTempKey?ShellRegistration.OpenTestKey(idForTest):ShellRegistration.OpenTestHive(root)) {
+                created=useTempKey;
+                CheckNavigation();
+                CheckAssociations(key,root);
+                if(args.Contains("--associations"))return 0;
                 string exe=Path.Combine(root,"프로그램 폴더","MoaZip.exe");
                 Directory.CreateDirectory(Path.GetDirectoryName(exe));
                 File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"MoaZipMenu.dll"),Path.Combine(Path.GetDirectoryName(exe),"MoaZipMenu.dll"));
@@ -290,7 +394,7 @@ class ExplorerTest {
             return 0;
         } catch(Exception ex){Console.WriteLine(ex);return 1;}
         finally {
-            if(created)Registry.CurrentUser.DeleteSubKeyTree(sub);
+            if(created)Registry.CurrentUser.DeleteSubKeyTree(@"Software\"+tmp);
             Directory.Delete(root,true);
         }
     }

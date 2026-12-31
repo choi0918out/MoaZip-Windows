@@ -325,8 +325,8 @@
      <Button DockPanel.Dock="Right" Name="Preferences" Style="{StaticResource Bare}" ToolTip="설정  Ctrl+Shift+," AutomationProperties.Name="설정">
       <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE713;"/><TextBlock Text="설정"/></StackPanel>
      </Button>
-     <Button DockPanel.Dock="Right" Name="Associations" Style="{StaticResource Bare}" ToolTip="형식별 아이콘과 Windows 기본 앱 설정">
-      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE71B;"/><TextBlock Text="파일 연결"/></StackPanel>
+     <Button DockPanel.Dock="Right" Name="Associations" Style="{StaticResource Bare}" ToolTip="파일 형식별 기본 앱 설정">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE71B;"/><TextBlock Text="기본 앱"/></StackPanel>
      </Button>
      <Button DockPanel.Dock="Right" Name="Explorer" Style="{StaticResource Bare}" ToolTip="탐색기 우클릭 메뉴 설정  Ctrl+Shift+E">
       <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8B7;"/><TextBlock Text="탐색기 연동"/></StackPanel>

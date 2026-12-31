@@ -17,6 +17,16 @@ namespace Moa {
         internal static string IconPath(string exe,string ext) {
             return Path.Combine(Path.GetDirectoryName(exe),"icons",ext+".ico");
         }
+        internal static string AssociationPath(string directory,string ext) {
+            if(Array.IndexOf(Extensions,ext)<0)throw new ArgumentException("지원하지 않는 확장자입니다.");
+            return Path.Combine(directory,"Associations","MoaZip-Default."+ext);
+        }
+        internal static bool IsAssociationFile(string path) {
+            var file=new FileInfo(path);
+            for(var folder=file.Directory;folder!=null;folder=folder.Parent)
+                if((folder.Attributes & FileAttributes.ReparsePoint)!=0)return false;
+            return file.Exists && (file.Attributes & FileAttributes.ReparsePoint)==0 && file.Length==0;
+        }
         static readonly Dictionary<string,ImageSource> cache=new Dictionary<string,ImageSource>();
         internal static ImageSource Image(string file) {
             string ext=file.EndsWith(".7z.001",StringComparison.OrdinalIgnoreCase)?"7z":Path.GetExtension(file).TrimStart('.').ToLowerInvariant();

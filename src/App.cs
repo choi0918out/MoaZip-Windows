@@ -12,12 +12,11 @@ using System.Windows.Input;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Globalization;
-using System.Windows.Markup;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.9.1.0")]
+[assembly: AssemblyVersion("2.11.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -40,14 +39,15 @@ namespace Moa {
         Performance settings;
         readonly string prefs;
         readonly ToggleButton details;
-        internal App(Vault store=null,string settingsFile=null) {
+        internal App(Vault store=null,string settingsFile=null,string[] startup=null) {
             prefs=settingsFile??Performance.DefaultPath;
             settings=Performance.Load(prefs);
             optionsPath=Path.Combine(Path.GetDirectoryName(prefs),"operations.txt");
             defaults=OperationDefaults.Load(optionsPath);
             Machine.Sample();
             vault=store??new Vault();
-            using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml")) Window=(Window)XamlReader.Load(s);
+            var first=BeginOpen(startup);
+            Window=(Window)Application.LoadComponent(new Uri("/Main.xaml",UriKind.Relative));
             InitTheme();
             table=C<DataGrid>("List"); query=C<TextBox>("Query");
             vault.Locked=delegate {secret=null;foreach(var outer in containers)outer.Password=null;C<PasswordBox>("Pass").Clear();C<PasswordBox>("Confirm").Clear();};
@@ -64,7 +64,7 @@ namespace Moa {
                 if(value!=null){C<PasswordBox>("Pass").Password=value;C<PasswordBox>("Confirm").Password=value;}
             });
             SetupBatch();
-            On("Associations",ConfigureAssociations);
+            On("Associations",()=>OpenPreferences(4));
             On("Explorer",ConfigureExplorer);
             On("Smart",async ()=>{await QuickExtract(ExtractMode.Smart);});
             On("Home",GoHome);
@@ -110,7 +110,25 @@ namespace Moa {
             Window.Closing+=delegate(object s,System.ComponentModel.CancelEventArgs e) {
                 if(active!=null) { e.Cancel=true; closing=true; Cancel(); }
             };
-            Switch(0);
+            if(first!=null && first.Work.Status==TaskStatus.RanToCompletion && first.Result!=null) {
+                first.Source.Dispose();
+                Machine.Sample(true);
+                ShowArchive(first,null);
+            } else {
+                Switch(0);
+                if(startup!=null && startup.Length!=0)StartWhenLoaded(startup,first);
+            }
+        }
+        void StartWhenLoaded(string[] args,Opening first) {
+            RoutedEventHandler loaded=null;
+            loaded=async delegate {
+                Window.Loaded-=loaded;
+                if(first!=null) {
+                    if(!await Browse(first.File,null,false,first) || first.Result!=null)return;
+                }
+                Start(args);
+            };
+            Window.Loaded+=loaded;
         }
         void ConfigurePerformance() {
             string location=archive!=null?archive.FileName:paths.Count>0?paths[0].Source:null;
@@ -222,7 +240,7 @@ namespace Moa {
                 C<StackPanel>("Crumbs").ToolTip=null;
             }
             foreach(var c in table.Columns) c.SortDirection=null;
-            Options(); Update();
+            Options();
         }
         void Options() {
             int type=C<ComboBox>("Format").SelectedIndex;
@@ -307,7 +325,7 @@ namespace Moa {
             }
             return Prompt.Unlock(Window,vault,file,retry,batchRunning?new Action(()=>stopBatch=true):null);
         }
-        internal async Task<bool> Run(string caption,Action<Job> work,string password,Action<string> success,string file=null,bool needs=false,BatchRow row=null,string embeddedName=null) {
+        internal async Task<bool> Run(string caption,Action<Job> work,string password,Action<string> success,string file=null,bool needs=false,BatchRow row=null,string embeddedName=null,Opening pending=null) {
             if(active!=null) return false;
             PasswordChoice choice=null;
             while(!closing) {
@@ -321,14 +339,14 @@ namespace Moa {
                     password=choice.Value;needs=false;
                 }
                 bool retry=false;
-                var source=new CancellationTokenSource(); active=source;
+                var source=pending==null?new CancellationTokenSource():pending.Source; active=source;
                 Visible("Shade",true); C<Grid>("Shell").IsEnabled=false;
                 Btn("Cancel").IsEnabled=true; Text("Pending").Text=caption; Text("Detail").Text="준비 중…";
                 var bar=C<ProgressBar>("Progress"); bar.IsIndeterminate=true;
                 Visible("Metrics",false);Visible("DetailsToggle",false);Text("Percent").Text="";
                 Text("Detail").ToolTip=null;
                 Visible("ProgressDetails",details.IsChecked==true);
-                var job=new Job{Settings=settings,Secret=password,Token=source.Token,Meter=new Transfer()};
+                var job=pending==null?new Job{Settings=settings,Secret=password,Token=source.Token,Meter=new Transfer()}:pending.Job;
                 var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(180)};
                 timer.Tick+=delegate {
                     if(source!=active || source.IsCancellationRequested)return;
@@ -337,7 +355,10 @@ namespace Moa {
                 };
                 timer.Start();
                 try {
-                    await Task.Run(()=>work(job));
+                    // A password retry always starts a fresh job with the new secret.
+                    var task=pending==null?Task.Run(()=>work(job)):pending.Work;
+                    pending=null;
+                    await task;
                 } catch(NeedPassword ex) {if(file!=null || embeddedName!=null) retry=true; else {Error(ex.Message);return false;}}
                   catch(OperationCanceledException){
                       string message=job.Output.HasPublished?"작업을 취소했습니다. 이미 저장된 항목은 유지됩니다.":"작업을 취소했습니다.";
@@ -530,25 +551,68 @@ namespace Moa {
             if(!done)return;
             await Browse(d.FileName+(split>0?".001":""),pass,true);
         }
-        async Task<bool> Browse(string file,string password,bool created) {
-            Archive result=null;
-            ArchiveFolder index=null;
-            return await Run(created?"저장한 압축 파일 여는 중":"압축 파일 여는 중",j=>{
-                result=Archive.Open(file,j);
-                index=ArchiveFolder.Build(result,j.Token);
-            },password,p=>{
-                containers.Clear();archive=result;rootFolder=index;secret=String.IsNullOrEmpty(p)?null:p;Switch(1);
+        // Only plain open requests can bypass the home screen. Keep every other
+        // Explorer verb on Start's existing validation and action path.
+        internal sealed class Opening {
+            internal readonly string File;
+            internal Archive Result;
+            internal ArchiveFolder Index;
+            internal CancellationTokenSource Source;
+            internal Job Job;
+            internal Task Work;
+            internal Opening(string file){File=file;}
+            internal void Read(Job job) {
+                Result=Archive.Open(File,job);
+                Index=ArchiveFolder.Build(Result,job.Token);
+            }
+        }
+        Opening BeginOpen(string[] args) {
+            if(args==null)return null;
+            string path;
+            if(args.Length==1)path=args[0];
+            else if(args.Length==3 && args[0]=="--explorer" && (args[1]=="open" || args[1]=="compose"))path=args[2];
+            else return null;
+            try { path=Path.GetFullPath(path); }
+            catch(ArgumentException){return null;}
+            catch(NotSupportedException){return null;}
+            catch(IOException){return null;}
+            if(!Archive.Known(path))return null;
+            var first=new Opening(path){Source=new CancellationTokenSource()};
+            first.Job=new Job{Settings=settings,Token=first.Source.Token,Meter=new Transfer()};
+            first.Work=Task.Run(()=>{
+                // Directories and missing files must still pass through Start.
+                if(File.Exists(path))first.Read(first.Job);
+            });
+            return first;
+        }
+        void ShowArchive(Opening opened,string password) {
+            containers.Clear();archive=opened.Result;rootFolder=opened.Index;
+            secret=String.IsNullOrEmpty(password)?null:password;
+            Switch(1);
+        }
+        Task<bool> Browse(string file,string password,bool created,Opening pending=null) {
+            var opened=pending??new Opening(file);
+            return Run(created?"저장한 압축 파일 여는 중":"압축 파일 여는 중",opened.Read,password,p=>{
+                if(opened.Result==null)return;
+                ShowArchive(opened,p);
                 if(created)Text("Status").Text="압축 완료    "+archive.FileName;
-            },created?null:file);
+            },created?null:file,pending:pending);
         }
         [STAThread] public static void Main(string[] args) {
+            // Resolve the UI font while the main thread loads markup. Only WPF's
+            // process-wide font cache is shared. All controls stay on the STA.
+            Task.Run(delegate {
+                try {
+                    GlyphTypeface face;
+                    new Typeface("Malgun Gothic").TryGetGlyphTypeface(out face);
+                } catch(Exception) { /* Optional. Normal WPF fallback remains available. */ }
+            });
             var application=new Application();
             application.DispatcherUnhandledException+=delegate(object s,System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e){
                 MessageBox.Show(e.Exception.GetBaseException().Message,"모아집",MessageBoxButton.OK,MessageBoxImage.Error);e.Handled=true;
             };
             try {
-                var app=new App();
-                app.Window.Loaded+=delegate{app.Start(args);};
+                var app=new App(startup:args);
                 application.Run(app.Window);
             } catch(Exception e) { MessageBox.Show(e.GetBaseException().Message,"모아집"); }
         }

@@ -88,9 +88,9 @@ namespace Moa {
             String.Join(" OR ",Archive.Filter.Split('|')[1].Split(';').Select(p=>"System.FileName:~>\""+p.Substring(1)+"\""))+")";
         [DllImport("shell32.dll")]
         static extern void SHChangeNotify(int change,uint flags,IntPtr item1,IntPtr item2);
-        internal ExplorerMenu(RegistryKey root,string path) {user=root;exe=path;}
+        internal ExplorerMenu(RegistryKey root,string path) {user=ShellRegistration.Validate(root);exe=path;}
         internal static ExplorerMenu Current() {
-            return new ExplorerMenu(Registry.CurrentUser,Assembly.GetExecutingAssembly().Location);
+            return new ExplorerMenu(ShellRegistration.User,Assembly.GetExecutingAssembly().Location);
         }
         // Explorer sorts independent static verbs by key name.
         static string Verb(string id) {
@@ -281,6 +281,10 @@ namespace Moa {
                 if(args.Length!=3)throw new IOException("항목 하나를 선택해 주세요.");
                 string path=Path.GetFullPath(args[2]).TrimEnd('\\');
                 if(!File.Exists(path) && !Directory.Exists(path))throw new IOException("선택한 파일이나 폴더를 찾을 수 없습니다.");
+                // Older shell registrations can send a single archive to the compose verb.
+                if(action.Id=="compose" && File.Exists(path) && Archive.Known(path)) {
+                    await OpenArchive(path);return;
+                }
                 if(action.ArchiveOnly) {
                     if(!File.Exists(path) || !Archive.Known(path))throw new IOException("지원되는 압축 파일을 선택해 주세요.");
                     if(!await OpenArchive(path))return;

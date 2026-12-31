@@ -74,6 +74,7 @@ namespace Moa {
                 Find<StackPanel>("Panel"+i).Visibility=page==i?Visibility.Visible:Visibility.Collapsed;
             }
             Find<Button>("Reset").Visibility=page==4?Visibility.Collapsed:Visibility.Visible;
+            Find<TextBlock>("RegistrationNote").Visibility=page==4?Visibility.Visible:Visibility.Collapsed;
             if(page==4)RefreshAssociations();
             Find<ScrollViewer>("PageScroll").ScrollToTop();
         }
