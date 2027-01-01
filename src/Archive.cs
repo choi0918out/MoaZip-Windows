@@ -211,6 +211,8 @@ namespace Moa {
         DateTime stamp;
         List<DateTime> volumes;
         int format;
+        long imageStart;
+        string imageKind;
         internal ZipNames Names {get;private set;}
         public bool UsesRust {get;private set;}
         internal int Codec {get;private set;}
@@ -338,7 +340,18 @@ namespace Moa {
                         if(code==1 && Names!=null && Names.Effective!=0) {
                             ((IOptions)r).Set(new[]{"cp"},new[]{Prop.Number(Names.Effective)},1);
                         }
-                        f.Position=0;
+                        imageStart=0;
+                        imageKind=null;
+                        if(code==1 && f is FileStream) {
+                            string kind;
+                            long end=ImageEnd(f,job.Token,out kind);
+                            if(end>0 && Signature(f,end,80,75,3,4)) {
+                                imageStart=end;
+                                imageKind=kind;
+                            }
+                        }
+                        input.Start=imageStart;
+                        f.Position=imageStart;
                         var cb=new Opening{Token=job.Token,Secret=job.Secret};
                         int hr=r.Open(input,IntPtr.Zero,cb);
                         job.Token.ThrowIfCancellationRequested();
@@ -554,6 +567,9 @@ namespace Moa {
                 Collect(child,Path.Combine(rel,child.Name),items,ct);
         }
         public static void Create(IEnumerable<string> paths,string dest,int level,Job job,long split=0) {
+            CreateCore(paths,dest,level,job,split,null);
+        }
+        static void CreateCore(IEnumerable<string> paths,string dest,int level,Job job,long split,Action<List<Entry>> inspect) {
             dest=Path.GetFullPath(dest);
             int code=Codes(dest)[0];
             int codec=StreamType(dest);
@@ -582,6 +598,7 @@ namespace Moa {
                 Collect(Directory.Exists(file)?(FileSystemInfo)new DirectoryInfo(file):new FileInfo(file),Validate(name),entries,job.Token);
             }
             if(entries.Count==0) throw new IOException("압축할 파일을 추가해 주세요.");
+            if(inspect!=null)inspect(entries);
             job.Route=Storage.Route(sources,dest);
             if(job.Meter!=null)job.Meter.Describe(FormatName(dest)+(split>0?" 분할":"")+"   ·   "+(code==238?"저장만":LevelName(level)),true);
             string temp=Path.Combine(Path.GetDirectoryName(dest),".moa-"+Guid.NewGuid().ToString("N"));

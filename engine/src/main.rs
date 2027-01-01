@@ -23,6 +23,7 @@ const MIB: u64 = 1024 * 1024;
 const REPARSE: u32 = 0x400;
 const OPEN_LINK: u32 = 0x00200000;
 const BUFFER: usize = 128 * 1024;
+mod cover;
 mod names;
 mod streams;
 const MAGIC: u32 = 0x36414f4d;
@@ -638,6 +639,7 @@ fn run() -> Result<()> {
     } else {
         match action {
             1 => pack(&mut r, &mut w, &path)?,
+            6 => cover::validate(&path)?,
             2..=5 => {
                 let f = OpenOptions::new().read(true).share_mode(1).open(&path)?;
                 let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, f))?;

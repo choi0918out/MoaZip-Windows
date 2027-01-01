@@ -415,7 +415,7 @@ class Interaction {
             if(Archive.Open(target,new Job()).Items.Count!=3 || File.ReadAllText(taken)!="기존 파일" || !File.ReadAllBytes(zip).SequenceEqual(before))
                 throw new Exception("전체 다시 압축 결과 또는 원본 보존");
         }
-        foreach(string kind in new[]{"JPG","PNG","기타"}) {
+        foreach(string kind in new[]{"JPG","PNG","WebP","기타"}) {
             app.Switch(0);
             bool keep=kind=="JPG";
             app.appearance.Mode=keep?ColorMode.Dark:ColorMode.Light;

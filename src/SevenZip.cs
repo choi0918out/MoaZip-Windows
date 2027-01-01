@@ -111,6 +111,7 @@ namespace Moa {
         readonly Stream data;
         readonly CancellationToken token;
         readonly bool closeAtEnd;
+        internal long Start;
         byte[] buf;
         bool eof;
         internal Action<int> OnRead {get;set;}
@@ -130,7 +131,13 @@ namespace Moa {
             if(read!=IntPtr.Zero) Marshal.WriteInt32(read,n);
         }
         public void Seek(long offset,uint origin,IntPtr position) {
-            long result=data.Seek(offset,(SeekOrigin)origin);
+            // Expose the ZIP as a separate stream, excluding the image from header detection.
+            if(Start!=0) {
+                offset=checked(offset+(origin==0?Start:origin==1?data.Position:data.Length));
+                if(offset<Start)throw new IOException("잘못된 압축 파일 위치입니다.");
+                origin=0;
+            }
+            long result=data.Seek(offset,(SeekOrigin)origin)-Start;
             if(position!=IntPtr.Zero) Marshal.WriteInt64(position,result);
         }
         public void Dispose() { eof=true; data.Dispose(); buf=null; }

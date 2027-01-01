@@ -52,7 +52,7 @@ namespace Moa {
         // The ZIP handler defines the base and physical extent. Never search image bytes for "PK".
         RepackLayout ReadRepackLayout(IReader r,Stream file) {
             if(protectedHeader)throw new IOException(SecretLimit);
-            long offset=(long?)ArchiveField(r,36)??0;
+            long offset=checked(imageStart+((long?)ArchiveField(r,36)??0));
             long size=(long?)ArchiveField(r,44)??(format==1?-1:Length);
             if((bool?)ArchiveField(r,35)==true || ((long?)ArchiveField(r,39)??1)>1 ||
                 ((long?)ArchiveField(r,72)??0)!=0 || ((long?)ArchiveField(r,88)??0)!=0 ||
@@ -65,13 +65,7 @@ namespace Moa {
                 (offset!=0 && (Signature(file,0,0x50,0x4b,7,8) || Signature(file,0,0x50,0x4b,3,4))) ||
                 (layout.Tail!=0 && Signature(file,offset+size,0x50,0x4b,3,4)))
                 throw new InvalidDataException(SpecialLimit);
-            if(offset>0) {
-                if(offset>=5 && Signature(file,0,0xff,0xd8,0xff) && Signature(file,offset-2,0xff,0xd9))
-                    layout.Image="JPG";
-                else if(offset>=45 && Signature(file,0,137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82) &&
-                    Signature(file,offset-12,0,0,0,0,73,69,78,68,174,66,96,130))
-                    layout.Image="PNG";
-            }
+            if(offset==imageStart)layout.Image=imageKind;
             return layout;
         }
         Archive RepackReader() {
@@ -156,11 +150,11 @@ namespace Moa {
             int count=0;
             if(job.Meter!=null) {
                 job.Meter.Describe("원본 내용 확인",false);
-                job.Meter.Begin(Storage.Route(new[]{root},null),1,tree.Count,"SHA-256",job.Settings.Mode);
+                job.Meter.Begin(Storage.Route(new[]{root??tree.Values.First().Source},null),1,tree.Count,"SHA-256",job.Settings.Mode);
             }
             using(var sha=SHA256.Create())foreach(var item in tree.Values) {
                 job.Token.ThrowIfCancellationRequested();
-                string path=SafePath(root,item.Relative);
+                string path=root==null?item.Source:SafePath(root,item.Relative);
                 NoLink(path);
                 if(item.Folder!=Directory.Exists(path))throw new InvalidDataException("항목 종류가 다릅니다.\n"+item.Relative);
                 if(!item.Folder)using(var file=File.OpenRead(path)) {
@@ -181,14 +175,15 @@ namespace Moa {
             return hashes;
         }
         void VerifyRepack(Dictionary<string,Entry> tree,Dictionary<string,byte[]> hashes,Job job,Stream locked,long prefix) {
-            if(Items.Count!=tree.Count)throw new InvalidDataException("다시 압축한 파일의 항목 수가 다릅니다.");
+            bool encrypted=!String.IsNullOrEmpty(job.Secret);
+            if(Items.Count!=tree.Count)throw new InvalidDataException("새 압축 파일의 항목 수가 다릅니다.");
             var seen=new HashSet<string>(StringComparer.Ordinal);
             foreach(var item in Items) {
                 job.Token.ThrowIfCancellationRequested();
                 Entry expected;
                 if(!tree.TryGetValue(item.Relative,out expected) || item.Relative!=expected.Relative || !seen.Add(item.Relative) ||
-                   item.Encrypted || item.Folder!=expected.Folder || (!item.Folder && item.Size!=expected.Size))
-                    throw new InvalidDataException("다시 압축한 경로나 크기가 다릅니다.\n"+item.Relative);
+                   (!item.Folder && item.Size>0 && item.Encrypted!=encrypted) || item.Folder!=expected.Folder || (!item.Folder && item.Size!=expected.Size))
+                    throw new InvalidDataException("압축한 경로, 크기 또는 암호 설정이 다릅니다.\n"+item.Relative);
             }
             if(job.Meter!=null) {
                 job.Meter.Describe(FormatName(FileName)+" 내용 확인",false,Items.Where(x=>!x.Folder).Sum(x=>x.Size),Length);
@@ -197,16 +192,16 @@ namespace Moa {
             // Read item bytes straight into the digest. No second unpacked copy.
             WithReader(job,r=>{
                 uint count;r.Count(out count);
-                if(count!=Items.Count)throw new InvalidDataException("다시 압축한 파일의 목록을 확인할 수 없습니다.");
+                if(count!=Items.Count)throw new InvalidDataException("새 압축 파일의 목록을 확인할 수 없습니다.");
                 if(format==1) {
                     var layout=ReadRepackLayout(r,locked);
                     if(layout.Prefix!=prefix || layout.Tail!=0)
                         throw new InvalidDataException("새 ZIP의 시작 위치 또는 크기가 다릅니다.");
-                    CheckRepackSource(r,job);
+                    if(!encrypted)CheckRepackSource(r,job);
                 }
-                using(var verify=new RepackVerifier{Token=job.Token,Meter=job.Meter,Report=job.Report,Items=Items,Hashes=hashes}) {
+                using(var verify=new RepackVerifier{Secret=job.Secret,Token=job.Token,Meter=job.Meter,Report=job.Report,Items=Items,Hashes=hashes}) {
                     int hr=r.Extract(Expand(null),count,0,verify);
-                    verify.Check(hr,"다시 압축한 파일의 무결성 검사에 실패했습니다.");
+                    verify.Check(hr,"새 압축 파일의 무결성 검사에 실패했습니다.");
                     if(verify.Completed!=count || hashes.Count!=0)throw new InvalidDataException("검사하지 못한 항목이 있습니다.");
                 }
             });
@@ -327,7 +322,7 @@ namespace Moa {
             if(written!=IntPtr.Zero)Marshal.WriteInt32(written,(int)size);
         }
         public void SetOperationResult(int result) {
-            if(result!=0)throw Error=new InvalidDataException("다시 압축한 파일이 손상되었습니다.\n"+current.Relative);
+            if(result!=0)throw Error=new InvalidDataException("새 압축 파일이 손상되었습니다.\n"+current.Relative);
             if(!current.Folder) {
                 sha.TransformFinalBlock(buffer,0,0);
                 byte[] hash;

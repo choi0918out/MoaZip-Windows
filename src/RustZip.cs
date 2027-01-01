@@ -62,7 +62,7 @@ namespace Moa {
                             job.Meter.Begin(job.Route,1,0,Engine(codec),job.Settings.Mode);
                             job.Meter.Record(0,total,"목록을 읽고 있습니다.",0);
                         }
-                        if(mode!=2){
+                        if(mode!=2 && mode!=6){
                             var plan=job.Configure(codec==0?items.Count(e=>!e.Folder):1,mode>=3,items.Count,Engine(codec));
                             if(job.Meter!=null)job.Meter.Record(0,total,null,0);
                             w.Write(plan.Threads);w.Write(plan.MemoryMB);
@@ -113,7 +113,7 @@ namespace Moa {
 #endif
                                 job.Token.ThrowIfCancellationRequested();
                                 if(p.ExitCode!=0) throw new EndOfStreamException();
-                                if((mode!=2 || codec!=0) && job.Meter!=null)job.Meter.Finish();
+                                if(mode!=6 && (mode!=2 || codec!=0) && job.Meter!=null)job.Meter.Finish();
                                 return tag==3;
                             } else throw new InvalidDataException("압축 엔진의 버전을 확인해 주세요.");
                         }
@@ -122,6 +122,7 @@ namespace Moa {
                     job.Token.ThrowIfCancellationRequested();
                     if(p.WaitForExit(500) && p.ExitCode!=0) {
                         string message=err.GetAwaiter().GetResult().Trim();
+                        if(mode==6)throw new InvalidDataException("이미지를 읽을 수 없습니다. 정상적인 JPG, PNG 또는 WebP 파일을 선택해 주세요.\n"+message);
                         throw new InvalidDataException(Engine(codec)+" 처리에 실패했습니다.\n"+message);
                     }
                     throw;
@@ -129,6 +130,10 @@ namespace Moa {
                     Stop(p);p.WaitForExit();Machine.Sample(true);
                 }
             }
+        }
+        internal static void CheckImage(string path,Job job) {
+            if(!Available)throw new IOException("이미지를 검사하려면 moazip-core.exe가 필요합니다.");
+            Run(6,path,new List<Entry>(),job,null,0);
         }
         internal static bool List(string zip,List<Entry> entries,Job job,ZipNames names,int codec=0) {
             return Run(2,zip,entries,job,w=>{if(codec==0)w.Write(names.Requested);},codec,names);

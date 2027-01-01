@@ -5,6 +5,7 @@ using System.Linq;
 
 static class RepackSample {
     internal static byte[] Image(string kind,bool fakeHeader=false) {
+        if(kind=="WebP")return System.Convert.FromBase64String("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA");
         using(var stream=new MemoryStream())
         using(var bitmap=new Bitmap(3,2)) {
             bitmap.SetPixel(1,1,Color.DodgerBlue);

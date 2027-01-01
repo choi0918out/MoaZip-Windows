@@ -1,10 +1,13 @@
 [package]
 name = "moazip-core"
-version = "2.14.2"
+version = "2.15.0"
 edition = "2024"
 publish = false
 
 [dependencies]
+image-webp = "0.2.5"
+zune-jpeg = "0.5.19"
+png = "0.18.1"
 zstd = {version="0.13",default-features=false}
 lz4 = "1.28"
 tar = {version="0.4",default-features=false}

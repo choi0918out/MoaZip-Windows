@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.14.2.0")]
+[assembly: AssemblyVersion("2.15.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -25,6 +25,7 @@ namespace Moa {
         readonly TextBox query;
         readonly List<Entry> paths=new List<Entry>();
         Archive archive;
+        CoverSource cover;
         string secret;
         int mode; // 0 start, 1 browse, 2 compose, 3 batch
         CancellationTokenSource active;
@@ -83,6 +84,9 @@ namespace Moa {
             On("Files",ChooseFiles);
             On("Folder",()=>{ string path=Folders.Pick(Window,null); if(path!=null) Add(new[]{path}); });
             On("Remove",Remove);
+            On("PickCover",ChooseCover);
+            On("RemoveCover",()=>SetCover(null));
+            C<ComboBox>("CoverFormat").SelectionChanged+=delegate{CoverHint();};
             On("Save",Save);
             On("CodePage",ShowEncodingMenu);
             On("Help",()=>Prompt.Help(Window));
@@ -204,7 +208,29 @@ namespace Moa {
             var d=new OpenFileDialog{Title="압축할 파일 추가",Multiselect=true,Filter="모든 파일|*.*"};
             if(d.ShowDialog(Window)==true) Add(d.FileNames);
         }
+        void ChooseCover() {
+            var d=new OpenFileDialog{Title="ZIP 앞에 붙일 이미지",Filter="이미지 (JPG, JPEG, PNG, WebP)|*.jpg;*.jpeg;*.png;*.webp"};
+            if(d.ShowDialog(Window)!=true)return;
+            try {SetCover(new CoverSource(d.FileName));}
+            catch(Exception error){Error(error.Message);}
+        }
+        internal void SetCover(CoverSource source) {
+            cover=source;
+            Visible("CoverPanel",cover!=null);
+            Btn("PickCover").Content=cover==null?"이미지 붙이기…":"이미지 변경…";
+            Text("CoverFile").Text=cover==null?"":Path.GetFileName(cover.PathName);
+            Text("CoverFile").ToolTip=cover==null?null:cover.PathName;
+            C<ComboBoxItem>("PictureExt").Content=cover==null?"이미지":"이미지 ("+cover.Extension+")";
+            if(cover==null)C<ComboBox>("CoverFormat").SelectedIndex=0;
+            CoverHint();
+        }
+        void CoverHint() {
+            Text("CoverHint").Text=C<ComboBox>("CoverFormat").SelectedIndex==1?
+                "압축을 풀려면 확장자를 .zip으로 바꿔 모아집에서 여세요. 일부 앱에서는 열리지 않을 수 있습니다.":
+                "이미지와 ZIP을 한 파일로 저장합니다. 일부 압축 앱에서는 열리지 않을 수 있습니다.";
+        }
         internal void Switch(int next) {
+            SetCover(null);
             EndBox();
             ClosePreview(false);
             if(next!=1)containers.Clear();
@@ -255,6 +281,8 @@ namespace Moa {
         void Options() {
             int type=C<ComboBox>("Format").SelectedIndex;
             bool stream=type>=3;
+            Visible("PickCover",mode==2 && type==0);
+            if(type!=0 && cover!=null)SetCover(null);
             C<ComboBox>("Level").IsEnabled=type!=2;
             ((ComboBoxItem)C<ComboBox>("Level").Items[0]).IsEnabled=!stream;
             foreach(string name in new[]{"SplitPanel","PassPanel","ConfirmPanel","UseSaved"})Visible(name,!stream);
@@ -273,6 +301,7 @@ namespace Moa {
         }
         internal string Suffix() {
             int type=C<ComboBox>("Format").SelectedIndex;
+            if(type==0 && cover!=null && C<ComboBox>("CoverFormat").SelectedIndex==1)return cover.Extension.Substring(1);
             if(type<3)return new[]{"zip","7z","tar"}[type];
             return (SingleStream && C<CheckBox>("Bundle").IsChecked!=true?"":"tar.")+(type==3?"zst":"lz4");
         }
@@ -558,9 +587,17 @@ namespace Moa {
                 Error("TAR로 묶으려면 해당 옵션을 선택해 주세요.");return;
             }
             if(File.Exists(d.FileName)){Error("같은 이름의 파일이 있습니다. 다른 이름을 선택해 주세요.");return;}
-            bool done=await Run("압축하는 중",j=>Archive.Create(src,d.FileName,level,j,split),pass,p=>{});
+            var picture=cover;
+            string target=d.FileName;
+            var stages=new[]{"ZIP 압축 중","이미지 붙이는 중","이미지와 ZIP 검사 중","저장 중"};
+            bool done=await Run(picture==null?"압축하는 중":"이미지와 원본 확인 중",j=>{
+                if(picture==null)Archive.Create(src,target,level,j,split);
+                else Archive.CreateCovered(src,target,level,j,picture,n=>Window.Dispatcher.Invoke(new Action(()=>{
+                    if(!j.Token.IsCancellationRequested)Text("Pending").Text=stages[n-1];
+                })));
+            },pass,p=>{});
             if(!done)return;
-            await Browse(d.FileName+(split>0?".001":""),pass,true);
+            await Browse(target+(split>0?".001":""),pass,true);
         }
         // Only plain open requests can bypass the home screen. Keep every other
         // Explorer verb on Start's existing validation and action path.

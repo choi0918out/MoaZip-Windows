@@ -28,6 +28,42 @@ class Render {
             DispatcherPriority.Background,new Action(()=>System.Threading.Thread.Sleep(5)));
         if(!ready())throw new Exception("Timed out waiting for ZIP UI");
     }
+    static void CheckCover(App app) {
+        string root=Directory.CreateDirectory(Path.GetFullPath("build/cover-"+Guid.NewGuid().ToString("N"))).FullName;
+        try {
+            var w=app.Window;
+            var format=(ComboBox)w.FindName("Format");
+            var panel=(Border)w.FindName("CoverPanel");
+            var ext=(ComboBox)w.FindName("CoverFormat");
+            var pick=(Button)w.FindName("PickCover");
+            string data=Path.Combine(root,"여행 메모.txt");
+            File.WriteAllText(data,"안녕");
+            app.Switch(2);format.SelectedIndex=0;app.Receive(new[]{data});
+            if(panel.Visibility!=Visibility.Collapsed || pick.Visibility!=Visibility.Visible || app.Suffix()!="zip")throw new Exception("ZIP 기본값");
+            foreach(var mode in new[]{ColorMode.Dark,ColorMode.Light}) {
+                app.appearance.Mode=mode;app.appearance.Apply(w);
+                string image=Path.Combine(root,"여행 사진으로 남긴 마지막 날의 기록과 아주 긴 제목 - 해변과 여름 하늘.jpeg");
+                File.WriteAllBytes(image,RepackSample.Image("JPG"));
+                app.SetCover(new CoverSource(image));
+                if(ext.SelectedIndex!=0 || panel.Visibility!=Visibility.Visible || app.Suffix()!="zip")throw new Exception("ZIP 저장");
+                ext.SelectedIndex=1;
+                if(app.Suffix()!="jpeg")throw new Exception("JPEG 확장자");
+                image=Path.Combine(root,"일출.webp");
+                File.WriteAllBytes(image,RepackSample.Image("WebP"));
+                app.SetCover(new CoverSource(image));
+                if(app.Suffix()!="webp")throw new Exception("이미지 변경");
+                Save(app,"cover215-"+mode,true);
+                if(panel.ActualWidth<500 || ((Border)w.FindName("ListFrame")).ActualHeight<80 || pick.ActualWidth<70)throw new Exception("이미지 설정 배치");
+                ((Button)w.FindName("RemoveCover")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if(panel.Visibility!=Visibility.Collapsed || app.Suffix()!="zip")throw new Exception("이미지 해제");
+                app.SetCover(new CoverSource(image));format.SelectedIndex=1;
+                if(pick.Visibility!=Visibility.Collapsed || panel.Visibility!=Visibility.Collapsed || app.Suffix()!="7z")throw new Exception("ZIP 전용");
+                format.SelectedIndex=0;
+            }
+            app.Switch(0);
+            Console.WriteLine("이미지 붙이기 및 해제, 교체, ZIP 전용, 테마와 최소 크기 검사 통과");
+        } finally {Directory.Delete(root,true);}
+    }
     static void CheckEncodings(App app) {
         var root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","preview-"+Guid.NewGuid().ToString("N"))).FullName;
         try {
@@ -641,7 +677,7 @@ class Render {
             new Application(); System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             if(args.Contains("--live")){CaptureLiveMeter();return 0;}
             var app=new App(null,Path.Combine("build","render-"+Guid.NewGuid().ToString("N"),"performance.txt"));
-            Save(app,"home");CheckTheme();CheckHome(app);CheckBatch(app);CheckDetails();CheckStreams(app);
+            Save(app,"home");CheckTheme();CheckHome(app);CheckBatch(app);CheckDetails();CheckStreams(app);CheckCover(app);
             app.Switch(2);app.Receive(new[]{"src","vendor/License.txt"});Save(app,"create");
             string example=Path.Combine("build",Guid.NewGuid().ToString("N")+".zip");
             Archive.Create(new[]{"vendor/License.txt","README.md"},example,1,new Job());
