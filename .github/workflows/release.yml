@@ -46,6 +46,9 @@ jobs:
         run: |
           rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
           if ($LASTEXITCODE) { throw 'Rust 설치 실패' }
+          # .NET Framework가 Rust 작업 프로세스의 이진 표준 입력 앞에 UTF-8 BOM을 쓰지 않도록 한다.
+          [Console]::InputEncoding = [Text.Encoding]::GetEncoding(437)
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
           ./build.ps1 -Test
 
       - name: 앱에서 읽을 릴리스 정보와 ZIP 검증
