@@ -270,7 +270,7 @@ class Interaction {
         string dir=Directory.CreateDirectory(Path.Combine(root,"설치 묶음")).FullName;
         string file=Path.Combine(dir,"설치.ExE"),zip=Path.Combine(root,"실행 시험.zip");
         File.WriteAllBytes(file,LaunchTest.Header());
-        File.WriteAllText(Path.Combine(dir,"다른.dll"),"추출되지 않음");
+        File.WriteAllText(Path.Combine(dir,"다른.dll"),"함께 풀기");
         Archive.Create(new[]{dir},zip,1,new Job());
         Archive.Mark(zip,"4");
         int calls=0;
@@ -294,8 +294,9 @@ class Interaction {
                 var buttons=body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().ToArray();
                 var labels=String.Join(" ",body.Children.OfType<TextBlock>().Select(label=>label.Text));
                 if(!buttons[0].IsCancel || !buttons[0].IsDefault || buttons[1].IsDefault || !labels.Contains(item.Name) ||
-                    !labels.Contains(item.Relative) || !labels.Contains(zip) || !labels.Contains("DLL"))throw new Exception("실행 확인 기본값 및 경로");
-                if(cancel)Picture(body,"launch214");
+                    !labels.Contains(item.Relative) || !labels.Contains(zip) || !labels.Contains("DLL") || !labels.Contains("전체 풀기") ||
+                    !labels.Contains(Entry.Bytes(100+new FileInfo(Path.Combine(dir,"다른.dll")).Length)) || !labels.Contains("여유 공간"))throw new Exception("실행 확인 기본값 및 경로");
+                if(cancel)Picture(body,"launch2141");
             },cancel);
             app.OpenRow(item);
         };
@@ -318,7 +319,8 @@ class Interaction {
         Wait(()=>shade.Visibility==Visibility.Collapsed);
         try {
             if(calls!=3 || request.FileName!=Path.Combine(folder,item.Name) || !Path.IsPathRooted(folder) ||
-                Archive.ReadZone(request.FileName)!="4" || !request.UseShellExecute || request.Arguments!="" || request.Verb!="" || Directory.GetFileSystemEntries(folder).Length!=1)
+                Archive.ReadZone(request.FileName)!="4" || !request.UseShellExecute || request.Arguments!="" || request.Verb!="" || Path.GetFileName(folder)!="설치 묶음" ||
+                Archive.ReadZone(Path.Combine(folder,"다른.dll"))!="4" || File.ReadAllText(Path.Combine(folder,"다른.dll"))!="함께 풀기")
                 throw new Exception("Windows 기본 실행 옵션");
             app.OpenRow(item);
             if(calls!=3 || shade.Visibility!=Visibility.Collapsed)throw new Exception("중복 실행");
@@ -339,7 +341,7 @@ class Interaction {
         win.Close();
         Wait(()=>!win.IsVisible);
         if(calls!=3)throw new Exception("준비 중 창 닫기");
-        Console.WriteLine("EXE 확인, 기본 취소, 준비 중 취소와 종료, Windows 취소 및 시작 실패, 단일 파일, 중복 방지, 종료 정리 통과");
+        Console.WriteLine("EXE 확인, 기본 취소, 준비 중 취소와 종료, Windows 취소 및 시작 실패, 전체 구조와 작업 경로, 중복 방지, 종료 정리 통과");
     }
     static void RepackInteraction(App app,string root) {
         var w=app.Window;

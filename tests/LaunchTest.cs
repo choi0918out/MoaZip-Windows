@@ -31,9 +31,12 @@ class LaunchTest {
         string exe=Path.Combine(dir,"설치 파일.ExE");
         File.WriteAllBytes(exe,Header());
         File.WriteAllText(Path.Combine(dir,"도움.dll"),"필요한 파일");
+        string data=Directory.CreateDirectory(Path.Combine(root,"데이터")).FullName;
+        File.WriteAllText(Path.Combine(data,"값.txt"),"형제 데이터");
+        Directory.CreateDirectory(Path.Combine(data,"빈 폴더"));
         foreach(var ext in new[]{"zip","7z","tar","tar.zst","tar.lz4"}) {
             string file=Path.Combine(root,"프로그램."+ext);
-            Archive.Create(new[]{dir},file,1,new Job());
+            Archive.Create(new[]{dir,data},file,1,new Job());
             Archive.Mark(file,"3");
             var a=Archive.Open(file,new Job());
             var item=a.Items.Single(e=>e.Name.EndsWith(".ExE"));
@@ -41,18 +44,32 @@ class LaunchTest {
             string folder;
             using(var p=a.PrepareProgram(item,new Job())) {
                 folder=p.DirectoryName;
-                Check(Path.GetFileName(p.FileName)==item.Name && Directory.GetFileSystemEntries(folder).Length==1,"단일 파일");
+                string dll=Path.Combine(folder,"패키지","도움.dll"),text=Path.Combine(folder,"데이터","값.txt");
+                Check(p.FileName==Path.Combine(folder,item.Relative) && File.ReadAllText(dll)=="필요한 파일" &&
+                    File.ReadAllText(text)=="형제 데이터" && Directory.Exists(Path.Combine(folder,"데이터","빈 폴더")),"전체 구조");
+                Check(Archive.ReadZone(dll)=="3" && Archive.ReadZone(text)=="3","동반 파일 출처");
                 Check(Archive.ReadZone(p.FileName)=="3" && Header().SequenceEqual(File.ReadAllBytes(p.FileName)),"출처 및 내용");
             }
             Check(!Directory.Exists(folder),"종료 후 정리 "+folder);
             using(var p=a.PrepareProgram(item,new Job())) {
                 Check(folder!=p.DirectoryName,"고유 임시 폴더");
                 folder=p.DirectoryName;
+                p.ReleaseFiles();
                 File.WriteAllText(Path.Combine(folder,"추가.txt"),"보존");
             }
             Check(Directory.GetFileSystemEntries(folder).Length==1 && File.ReadAllText(Path.Combine(folder,"추가.txt"))=="보존","다른 파일 보존");
             File.Delete(Path.Combine(folder,"추가.txt"));Directory.Delete(folder);
-            Console.WriteLine(ext+" 단일 파일, 출처, 내용, 정리, 추가 파일 보존 통과");
+            Console.WriteLine(ext+" 전체 구조, 출처, 내용, 정리, 추가 파일 보존 통과");
+        }
+        foreach(var ext in new[]{"zip","7z"}) {
+            string file=Path.Combine(root,"암호."+ext);
+            Archive.Create(new[]{dir,data},file,1,new Job{Secret="pw123"});
+            var a=Archive.Open(file,new Job{Secret="pw123"});
+            var item=a.Items.Single(e=>e.Name.EndsWith(".ExE"));
+            try {using(a.PrepareProgram(item,new Job{Secret="wrong"})){}throw new Exception("암호 오류 통과");}
+            catch(NeedPassword){}
+            using(var p=a.PrepareProgram(item,new Job{Secret="pw123"}))
+                Check(File.Exists(Path.Combine(p.DirectoryName,"데이터","값.txt")),"암호화된 동반 파일");
         }
         var path=Zip(root,"app.exe");
         var source=Archive.Open(path,new Job());
@@ -81,7 +98,7 @@ class LaunchTest {
         DateTime stamp=File.GetLastWriteTimeUtc(path);
         File.Move(path,path+".bak");File.Copy(path+".bak",path);File.SetLastWriteTimeUtc(path,stamp);
         Reject(()=>source.PrepareProgram(selected,new Job()),"같은 시각과 크기의 원본 교체");
-        foreach(var names in new[]{new[]{"a.exe","A.EXE"},new[]{"a.exe","a.exe/sub"}}) {
+        foreach(var names in new[]{new[]{"a.exe","A.EXE"},new[]{"a.exe","a.exe/sub"},new[]{"a.exe","a\u202Etxt.dll"},new[]{"a.exe","foo/data","Foo/item"}}) {
             var a=Archive.Open(Zip(root,names),new Job());
             Reject(()=>a.PrepareProgram(a.Items[0],new Job()),"경로 충돌");
         }
@@ -92,15 +109,25 @@ class LaunchTest {
             var linked=Archive.Open(link,new Job());
             using(linked.PrepareProgram(linked.Items[0],new Job())){}
         },"링크 항목");
-        string swap=Directory.CreateDirectory(Path.Combine(root,"교체 보호")).FullName;
-        string swapped=Path.Combine(swap,"app.exe");
-        using(var p=new TemporaryProgram(swap,swapped)) {
-            using(var output=p.Create())output.Write(Header(),0,100);
-            File.Delete(swapped);
-            File.WriteAllText(swapped,"보존할 파일");
-            Reject(()=>p.Verify(100),"임시 파일 교체");
+        string swap=Zip(root,"bin/app.exe","bin/helper.dll","bin/replace.ini","data/a.txt","other.exe");
+        var changed=Archive.Open(swap,new Job());
+        string work;
+        using(var p=changed.PrepareProgram(changed.Items[0],new Job())) {
+            work=p.DirectoryName;
+            p.ReleaseFiles();
+            string dll=Path.Combine(work,"bin","helper.dll");
+            DateTime before=File.GetLastWriteTimeUtc(dll);
+            File.WriteAllBytes(dll,new byte[100]);
+            File.SetLastWriteTimeUtc(dll,before);
+            string replaced=Path.Combine(work,"bin","replace.ini");
+            File.Delete(replaced);File.WriteAllBytes(replaced,Header());
+            File.WriteAllText(Path.Combine(work,"data","a.txt"),"변경");
+            File.WriteAllText(Path.Combine(work,"bin","added.txt"),"추가");
         }
-        Check(File.ReadAllText(swapped)=="보존할 파일","바뀐 파일 삭제");
+        Check(File.Exists(Path.Combine(work,"bin","replace.ini")) && File.Exists(Path.Combine(work,"bin","helper.dll")) &&
+              File.ReadAllText(Path.Combine(work,"data","a.txt"))=="변경" && File.Exists(Path.Combine(work,"bin","added.txt")) &&
+              !File.Exists(Path.Combine(work,"other.exe")) && !File.Exists(Path.Combine(work,"bin","app.exe")),"수정·교체·추가 보호");
+        Directory.Delete(work,true);
         File.WriteAllText(exe,"일반 문서");
         var renamed=Path.Combine(root,"문서.zip");
         Archive.Create(new[]{exe},renamed,1,new Job());

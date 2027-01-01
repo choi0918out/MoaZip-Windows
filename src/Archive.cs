@@ -468,7 +468,7 @@ namespace Moa {
         public string Extract(string target,uint[] ids,Job job) {
             return Extract(target,ids,job,ExtractMode.Folder);
         }
-        internal string Extract(string target,uint[] ids,Job job,ExtractMode mode,string[] dragRoots=null) {
+        internal string Extract(string target,uint[] ids,Job job,ExtractMode mode,string[] dragRoots=null,bool launch=false) {
             if(dragRoots!=null && (mode!=ExtractMode.Here || target==null || dragRoots.Length==0))
                 throw new ArgumentException("끌어 놓은 위치와 항목을 확인하세요.");
             if(ids==null) ids=Expand(null);
@@ -491,8 +491,13 @@ namespace Moa {
                     }
                     if(!parent.StartsWith(@"\\") && new DriveInfo(Path.GetPathRoot(parent)).AvailableFreeSpace<bytes)
                         throw new IOException("압축을 풀 디스크 공간이 부족합니다.");
-                    stage=Path.Combine(parent,".moa-"+Guid.NewGuid().ToString("N"));
-                    Directory.CreateDirectory(stage);
+                    if(launch) {
+                        if(!CreateDirectory(target,IntPtr.Zero))throw new IOException("임시 폴더를 만들 수 없습니다.");
+                        stage=target;
+                    } else {
+                        stage=Path.Combine(parent,".moa-"+Guid.NewGuid().ToString("N"));
+                        Directory.CreateDirectory(stage);
+                    }
                 }
                 job.Route=Storage.Route(new[]{FileName},target);
                 if(job.Meter!=null){
@@ -508,14 +513,15 @@ namespace Moa {
                     using(var guard=File.OpenRead(FileName)) {
                         if(guard.Length!=Length || stamp!=File.GetLastWriteTimeUtc(FileName))
                             throw new IOException("압축 파일이 바뀌었습니다. 다시 열어 주세요.");
-                        RustZip.Extract(FileName,stage,ids.Select(i=>Items[(int)i]).ToList(),job,Names==null?0:Names.Effective,Codec);
+                        RustZip.Extract(FileName,stage,ids.Select(i=>Items[(int)i]).ToList(),job,Names==null?0:Names.Effective,Codec,launch:launch);
                     }
                 } else WithReader(job,delegate(IReader r){
                     uint n; r.Count(out n);
                     if(n!=Items.Count) throw new IOException("압축 파일이 바뀌었습니다.");
+                    if(launch)CheckLaunchEntries(r,job);
                     if(job.Meter!=null)job.Meter.Begin(job.Route,0,ids.Length,"7-Zip",job.Settings.Mode);
                     using(var op=new Unpacking{Root=stage,Meter=job.Meter,Token=job.Token,Report=job.Report,Secret=job.Secret,Items=Items,
-                        Wanted=new HashSet<uint>(ids),Zone=target==null?null:ReadZone(FileName)}) {
+                        Wanted=new HashSet<uint>(ids),Zone=target==null || launch?null:ReadZone(FileName)}) {
                         int hr=r.Extract(ids,(uint)ids.Length,target==null?1:0,op);
                         op.Check(hr,"처리할 수 없습니다. 비밀번호 또는 파일 상태를 확인해 주세요.");
                         job.Asked|=op.Asked;
@@ -525,6 +531,8 @@ namespace Moa {
                 job.Token.ThrowIfCancellationRequested();
                 if(job.Meter!=null)job.Meter.Finish();
                 if(target==null) return null;
+                // Transfer ownership of the private staging directory. Never merge or publish it.
+                if(launch) {stage=null;return target;}
                 using(var guard=File.OpenRead(FileName))
                     return job.Output.Publish(ref stage,target,FileName,mode,job.Token,dragRoots);
             } finally { if(stage!=null && Directory.Exists(stage)) Directory.Delete(stage,true); }

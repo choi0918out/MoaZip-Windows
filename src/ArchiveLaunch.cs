@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 
 namespace Moa {
@@ -21,7 +22,8 @@ namespace Moa {
         internal bool Same(SafeFileHandle file) {
             var other=Read(file);
             return (indexHigh|indexLow)!=0 && volume==other.volume && indexHigh==other.indexHigh && indexLow==other.indexLow &&
-                createdLow==other.createdLow && createdHigh==other.createdHigh &&
+                createdLow==other.createdLow && createdHigh==other.createdHigh && attributes==other.attributes &&
+                sizeHigh==other.sizeHigh && sizeLow==other.sizeLow && writeLow==other.writeLow && writeHigh==other.writeHigh &&
                 (other.attributes&((uint)FileAttributes.ReparsePoint|(uint)FileAttributes.Directory))==0 && other.links==1;
         }
     }
@@ -32,18 +34,31 @@ namespace Moa {
             return item!=null && !item.Folder && !item.ImplicitFolder && embedded==null && !Volumes.First(FileName) &&
                 item.Relative!=null && item.Relative.EndsWith(".exe",StringComparison.OrdinalIgnoreCase);
         }
-        internal void CheckLaunch(Entry item) {
+        static readonly Regex HiddenName=new Regex(@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]");
+        internal static long LaunchSpace() {
+            string temp=Path.GetFullPath(Path.GetTempPath());
+            if(temp.StartsWith(@"\\",StringComparison.Ordinal))throw new IOException("로컬 임시 폴더를 확인해 주세요.");
+            return new DriveInfo(Path.GetPathRoot(temp)).AvailableFreeSpace;
+        }
+        internal long CheckLaunch(Entry item) {
             if(!CanLaunch(item) || item.Id>=Items.Count || Items[(int)item.Id]!=item ||
                item.Size<=0 || item.Relative.Length>1024 || FileName.StartsWith(@"\\",StringComparison.Ordinal) ||
-               Regex.IsMatch(item.Relative+FileName,@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]"))
+               HiddenName.IsMatch(item.Relative+FileName))
                 throw new InvalidDataException("파일 이름, 경로 또는 크기를 확인할 수 없어 실행할 수 없습니다.");
             Validate(item.Relative);
             if(item.Name.Length==4 || item.Name.TrimStart()!=item.Name)
                 throw new InvalidDataException("실행 파일 이름을 확인해 주세요.");
+            long total=0;
+            foreach(var entry in Items) {
+                if(entry.Folder?entry.Size>0:entry.Size<0 || entry.Size>long.MaxValue-total)
+                    throw new InvalidDataException("전체 압축 해제 크기를 확인할 수 없습니다.");
+                if(!entry.Folder)total+=entry.Size;
+            }
+            return total;
         }
         // Read and copy the entire attachment record. Access errors must never be
         // interpreted as a missing stream. There is no fallback to an unmarked EXE.
-        static byte[] Attachment(string file) {
+        internal static byte[] Attachment(string file) {
             using(var handle=CreateFile(file+":Zone.Identifier",0x80000000,1,IntPtr.Zero,3,0,IntPtr.Zero)) {
                 if(handle.IsInvalid) {
                     if(Marshal.GetLastWin32Error()==2)return null;
@@ -59,102 +74,138 @@ namespace Moa {
                 }
             }
         }
-        static void CopyAttachment(byte[] bytes,string file) {
+        internal static void CopyAttachment(byte[] bytes,string file) {
             if(bytes==null)return;
             using(var h=CreateFile(file+":Zone.Identifier",0x40000000,0,IntPtr.Zero,1,0,IntPtr.Zero)) {
                 if(h.IsInvalid)throw new IOException("임시 폴더에 다운로드 출처 표시를 보존할 수 없습니다.");
                 using(var stream=new FileStream(h,FileAccess.Write))stream.Write(bytes,0,bytes.Length);
             }
         }
-        void WriteExecutable(Entry item,FileStream output,Job job) {
-            job.Route=Storage.Route(new[]{FileName},output.Name);
-            if(UsesRust) {
-                RustZip.Extract(FileName,null,new List<Entry>{item},job,Names==null?0:Names.Effective,Codec,output);
-                if(output.Position!=item.Size)throw new InvalidDataException("파일 크기가 일치하지 않습니다.");
-                return;
-            }
-            WithReader(job,r=>{
-                uint count;r.Count(out count);
+        void CheckLaunchEntries(IReader reader,Job job) {
+            if((bool?)ArchiveField(reader,35)==true || ((long?)ArchiveField(reader,39)??1)>1)
+                throw new InvalidDataException("분할 압축 파일은 먼저 직접 풀어 주세요.");
+            foreach(var item in Items) {
+                job.Token.ThrowIfCancellationRequested();
                 uint i=item.Id;
-                if(count!=Items.Count || i>=count)throw new InvalidDataException("원본 항목 수가 바뀌었습니다.");
-                Entry current=ReadEntry(r,i);
-                long kind=((long?)Field(r,i,53)??0)&0xf000;
+                Entry current=ReadEntry(reader,i);
+                long kind=((long?)Field(reader,i,53)??0)&0xf000;
                 if(current.Relative!=item.Relative || current.Size!=item.Size || current.Crc!=item.Crc ||
-                    current.Folder || current.Encrypted!=item.Encrypted || (kind!=0 && kind!=0x8000) ||
-                    (bool?)Field(r,i,16)==true || (bool?)Field(r,i,17)==true || (bool?)Field(r,i,21)==true ||
-                    Field(r,i,95)!=null || (bool?)ArchiveField(r,35)==true || ((long?)ArchiveField(r,39)??1)>1)
-                    throw new InvalidDataException("일반 파일인지 확인할 수 없습니다. 압축 파일을 다시 확인해 주세요.");
-                if(job.Meter!=null)job.Meter.Begin(job.Route,0,1,Engine,job.Settings.Mode);
-                var ids=new[]{i};
-                using(var op=new Unpacking{Preview=output,Meter=job.Meter,Items=Items,Wanted=new HashSet<uint>(ids),
-                    Token=job.Token,Secret=job.Secret,Report=job.Report}) {
-                    op.Check(r.Extract(ids,1,0,op),"실행 파일을 풀 수 없습니다.");
-                    job.Asked|=op.Asked;
-                    if(op.Done!=1 || op.PreviewSize!=item.Size)throw new InvalidDataException("파일 크기가 일치하지 않습니다.");
-                }
-                if(job.Meter!=null)job.Meter.Finish();
-            });
+                    current.Folder!=item.Folder || current.Encrypted!=item.Encrypted ||
+                    (kind!=0 && kind!=(item.Folder?0x4000:0x8000)) || (bool?)Field(reader,i,16)==true ||
+                    (bool?)Field(reader,i,17)==true || (bool?)Field(reader,i,21)==true || Field(reader,i,95)!=null)
+                    throw new InvalidDataException("변경되었거나 일반 파일 또는 폴더가 아닌 항목이 있습니다.\n"+item.Relative);
+            }
         }
         internal TemporaryProgram PrepareProgram(Entry item,Job job) {
             job.Token.ThrowIfCancellationRequested();
-            CheckLaunch(item);
+            long total=CheckLaunch(item);
+            if(total>LaunchSpace())throw new IOException("전체 압축을 풀 임시 디스크 공간이 부족합니다.");
             CheckParents(Path.GetDirectoryName(FileName));NoLink(FileName);
             using(var guard=File.OpenRead(FileName)) {
                 if(!sourceIdentity.Same(guard.SafeFileHandle) || guard.Length!=Length || stamp!=File.GetLastWriteTimeUtc(FileName))
                     throw new IOException("원본 압축 파일이 바뀌었거나 확인할 수 없습니다. 다시 열어 주세요.");
-                RepackTree(job.Token);
-                byte[] attachment=Attachment(FileName);
-                string temp=Path.GetFullPath(Path.GetTempPath());
-                CheckParents(temp);
-                if(temp.StartsWith(@"\\",StringComparison.Ordinal) || new DriveInfo(Path.GetPathRoot(temp)).AvailableFreeSpace<item.Size)
-                    throw new IOException("로컬 임시 폴더와 남은 디스크 공간을 확인해 주세요.");
-                string directory=SafePath(temp,"MoaZip-"+Guid.NewGuid().ToString("N"));
-                var program=new TemporaryProgram(directory,SafePath(directory,item.Name));
-                if(!CreateDirectory(directory,IntPtr.Zero))throw new IOException("임시 폴더를 만들 수 없습니다.");
-                try {
-                    using(var output=program.Create()) {
-                        CopyAttachment(attachment,program.FileName);
-                        WriteExecutable(item,output,job);
-                    }
+                var tree=RepackTree(job.Token);
+                string root=SafePath(Path.GetTempPath(),"MoaZip-"+Guid.NewGuid().ToString("N"));
+                for(int i=0;i<Items.Count;i++) {
                     job.Token.ThrowIfCancellationRequested();
-                    program.Verify(item.Size);
-                    byte[] mark=Attachment(program.FileName);
-                    if(attachment==null?mark!=null:mark==null || !mark.SequenceEqual(attachment))
-                        throw new IOException("다운로드 출처 표시가 일치하지 않습니다.");
+                    if(Items[i].Id!=i || HiddenName.IsMatch(Items[i].Relative))
+                        throw new InvalidDataException("압축 파일의 경로나 목록을 확인할 수 없습니다.");
+                    SafePath(root,Items[i].Relative);
+                }
+                byte[] mark=Attachment(FileName);
+                var program=new TemporaryProgram(root,SafePath(root,item.Relative));
+                Extract(root,null,job,ExtractMode.Folder,launch:true);
+                try {
+                    program.Verify(tree,mark,job,total);
                     job.Token.ThrowIfCancellationRequested();
                     return program;
-                } catch {program.Dispose();throw;}
+                } catch {
+                    program.Dispose();
+                    // The directory is still private. No process has been started.
+                    if(Directory.Exists(root))Directory.Delete(root,true);
+                    throw;
+                }
             }
         }
     }
 
     internal sealed class TemporaryProgram : IDisposable {
         internal readonly string DirectoryName,FileName;
-        FileIdentity identity;
-        SafeFileHandle directory;
-        FileStream guard;
-        const uint Delete=0x10000,ReadAttributes=0x80;
+        sealed class Original {
+            internal string Path;
+            internal FileIdentity Identity;
+            internal byte[] Hash;
+        }
+        readonly List<Original> files=new List<Original>();
+        readonly List<FileStream> guards=new List<FileStream>();
+        readonly List<SafeFileHandle> directories=new List<SafeFileHandle>();
+        const uint Delete=0x10000,ReadAttributes=0x80,GenericRead=0x80000000;
         const int OpenPoint=0x200000,BackupSemantics=0x2000000;
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
         static extern SafeFileHandle CreateFile(string name,uint access,int share,IntPtr attrs,int mode,int flags,IntPtr template);
         [DllImport("kernel32.dll")]
         static extern bool SetFileInformationByHandle(SafeFileHandle file,int kind,ref int disposition,int size);
         internal TemporaryProgram(string folder,string path) {DirectoryName=folder;FileName=path;}
-        internal FileStream Create() {
-            directory=CreateFile(DirectoryName,ReadAttributes|Delete,3,IntPtr.Zero,3,BackupSemantics|OpenPoint,IntPtr.Zero);
-            if(directory.IsInvalid)throw new IOException("임시 폴더를 보호할 수 없습니다.");
-            Archive.CheckParents(DirectoryName);
-            var output=new FileStream(FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072);
-            identity=FileIdentity.Read(output.SafeFileHandle);
-            return output;
+        // Keep every original directory pinned without delete sharing until cleanup.
+        // Never enumerate the tree again after the process is allowed to start.
+        internal void Verify(Dictionary<string,Entry> tree,byte[] mark,Job job,long total) {
+            if(job.Meter!=null) {
+                job.Meter.Describe("실행 파일 및 출처 확인",false,total);
+                job.Meter.Begin(job.Route,1,tree.Count,"SHA-256",job.Settings.Mode);
+            }
+            var folders=tree.Values.Where(e=>e.Folder).Select(e=>Archive.SafePath(DirectoryName,e.Relative));
+            int found=0;
+            foreach(string dir in new[]{DirectoryName}.Concat(folders.OrderBy(path=>path.Length))) {
+                job.Token.ThrowIfCancellationRequested();
+                Archive.CheckParents(dir);
+                var handle=CreateFile(dir,ReadAttributes|Delete,3,IntPtr.Zero,3,BackupSemantics|OpenPoint,IntPtr.Zero);
+                directories.Add(handle);
+                if(handle.IsInvalid)throw new IOException("임시 폴더를 보호할 수 없습니다.");
+                Archive.NoLink(dir);
+                foreach(string child in Directory.EnumerateFileSystemEntries(dir)) {
+                    job.Token.ThrowIfCancellationRequested();
+                    string name=child.Substring(DirectoryName.Length+1);
+                    Entry entry;
+                    if(!tree.TryGetValue(name,out entry) || entry.Relative!=name || entry.Folder!=Directory.Exists(child))
+                        throw new IOException("임시 폴더 내용이 바뀌었습니다.");
+                    found++;
+                }
+            }
+            if(found!=tree.Count)throw new IOException("임시 폴더의 항목 수가 다릅니다.");
+            byte[] buffer=new byte[131072];
+            long done=0;
+            using(var sha=SHA256.Create())foreach(var entry in tree.Values) {
+                job.Token.ThrowIfCancellationRequested();
+                if(entry.Folder)continue;
+                string path=Archive.SafePath(DirectoryName,entry.Relative);
+                Archive.NoLink(path);
+                var stream=File.OpenRead(path);
+                guards.Add(stream);
+                Archive.CopyAttachment(mark,path);
+                byte[] copy=Archive.Attachment(path);
+                if(mark==null?copy!=null:copy==null || !copy.SequenceEqual(mark))
+                    throw new IOException("다운로드 출처 표시가 일치하지 않습니다.");
+                var identity=FileIdentity.Read(stream.SafeFileHandle);
+                if(!identity.Same(stream.SafeFileHandle) || stream.Length!=entry.Size)
+                    throw new IOException("임시 파일이 바뀌었습니다.");
+                if(path==FileName) {
+                    VerifyExecutable(stream,entry.Size);
+                    stream.Position=0;
+                }
+                sha.Initialize();
+                int n;
+                while((n=stream.Read(buffer,0,buffer.Length))!=0) {
+                    job.Token.ThrowIfCancellationRequested();
+                    sha.TransformBlock(buffer,0,n,null,0);
+                    done+=n;
+                    job.Record(done,total,entry.Relative,files.Count);
+                }
+                sha.TransformFinalBlock(buffer,0,0);
+                files.Add(new Original{Path=path,Identity=identity,Hash=sha.Hash});
+            }
+            if(job.Meter!=null)job.Meter.Finish();
         }
-        internal void Verify(long size) {
-            Archive.CheckParents(DirectoryName);
-            Archive.NoLink(FileName);
-            guard=File.OpenRead(FileName);
-            if(!identity.Same(guard.SafeFileHandle) || guard.Length!=size ||
-                Directory.EnumerateFileSystemEntries(DirectoryName).Count()!=1)
-                throw new IOException("임시 실행 파일 또는 폴더 내용이 바뀌었습니다.");
+        static void VerifyExecutable(FileStream guard,long size) {
             // Reject renamed documents and DLLs before asking the Windows shell.
             using(var r=new BinaryReader(guard,System.Text.Encoding.UTF8,true)) {
                 if(size>=88 && r.ReadUInt16()==0x5a4d) {
@@ -171,17 +222,28 @@ namespace Moa {
             }
             throw new InvalidDataException("Windows 실행 파일 형식이 아닙니다.");
         }
+        internal void ReleaseFiles() {
+            foreach(var guard in guards)guard.Dispose();
+            guards.Clear();
+        }
         public void Dispose() {
-            if(directory==null || directory.IsInvalid || directory.IsClosed)return;
-            if(guard!=null)guard.Dispose();
+            ReleaseFiles();
             int remove=1;
-            // Never follow a link, remove a replacement, or recurse into files
-            // created by the running program. A locked file is left untouched.
-            using(var h=CreateFile(FileName,ReadAttributes|Delete,1,IntPtr.Zero,3,OpenPoint,IntPtr.Zero)) {
-                if(!h.IsInvalid && identity.Same(h))SetFileInformationByHandle(h,4,ref remove,4);
+            using(var sha=SHA256.Create())foreach(var file in files) {
+                try {
+                    Archive.CheckParents(Path.GetDirectoryName(file.Path));
+                    using(var h=CreateFile(file.Path,GenericRead|Delete,1,IntPtr.Zero,3,OpenPoint,IntPtr.Zero)) {
+                        if(h.IsInvalid || !file.Identity.Same(h))continue;
+                        using(var stream=new FileStream(h,FileAccess.Read,131072))
+                            if(sha.ComputeHash(stream).SequenceEqual(file.Hash))SetFileInformationByHandle(h,4,ref remove,4);
+                    }
+                } catch(IOException) {} catch(UnauthorizedAccessException) {}
             }
-            SetFileInformationByHandle(directory,4,ref remove,4);
-            directory.Dispose();
+            files.Clear();
+            for(int i=directories.Count-1;i>=0;i--)using(var h=directories[i]) {
+                if(!h.IsInvalid)SetFileInformationByHandle(h,4,ref remove,4);
+            }
+            directories.Clear();
         }
     }
 }

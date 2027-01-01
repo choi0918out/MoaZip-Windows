@@ -362,8 +362,8 @@ pub(super) fn run(
         3..=5 => {
             let limits = Limits::read(r)?;
             let (target, items) = selection(r)?;
-            if action >= 4 {
-                check_stream(&target, &items, action)?;
+            if action == 4 {
+                check_stream(&target, &items)?;
             }
             let mut wanted = HashMap::new();
             for item in items {
@@ -399,10 +399,11 @@ pub(super) fn run(
         index: 0,
         completed: 0,
         target,
-        preview: action >= 4,
+        preview: action == 4,
         wanted,
         buf: vec![0; buffer],
     };
+    let count = scan.wanted.as_ref().map_or(0, HashMap::len);
     if codec & 3 == 1 {
         let mut decoder = zstd::stream::read::Decoder::with_buffer(input)?;
         decoder.window_log_max(27)?;
@@ -415,6 +416,9 @@ pub(super) fn run(
         if !input.fill_buf()?.is_empty() {
             return Err("여러 LZ4 프레임은 지원하지 않습니다.".into());
         }
+    }
+    if action == 5 && (scan.target.is_empty() || scan.index != count) {
+        return Err("실행할 압축 파일의 전체 목록을 확인할 수 없습니다.".into());
     }
     Ok(())
 }

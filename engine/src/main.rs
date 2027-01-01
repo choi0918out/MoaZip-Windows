@@ -465,13 +465,13 @@ fn selection(r: &mut impl Read) -> Result<(String, Vec<Selected>)> {
     }
     Ok((target, selected))
 }
-// Action 4 is a bounded memory preview. Action 5 streams to one file owned by
-// the caller. Neither accepts an output path or publishes data before verification.
-fn check_stream(target: &str, items: &[Selected], action: u32) -> Result<()> {
+// Only a bounded preview may return bytes to the caller. Action 5 performs
+// a full extraction for launch, with stricter checks on all ZIP entries.
+fn check_stream(target: &str, items: &[Selected]) -> Result<()> {
     if !target.is_empty()
         || items.len() != 1
         || items[0].folder
-        || (action == 4 && items[0].size > 64 * MIB)
+        || items[0].size > 64 * MIB
     {
         return Err("단일 파일 범위를 확인해 주세요.".into());
     }
@@ -490,12 +490,15 @@ fn unpack(
     path: &Path,
     action: u32,
 ) -> Result<()> {
-    let preview = action >= 4;
+    let preview = action == 4;
     let limits = Limits::read(r)?;
     let page = u32_in(r)?;
     let (target, selected) = selection(r)?;
     if preview {
-        check_stream(&target, &selected, action)?;
+        check_stream(&target, &selected)?;
+    }
+    if action == 5 && (target.is_empty() || selected.len() != zip.len()) {
+        return Err("실행할 ZIP의 전체 목록을 확인할 수 없습니다.".into());
     }
     let root = Path::new(&target);
     if zip.has_duplicate_names() {
@@ -536,13 +539,15 @@ fn unpack(
                             .with_reader(&mut reader, zip::read::ZipReadOptions::new())?;
                         validate(&s.name)?;
                         let name = names::decode(file.name_raw(), file.flags().as_u16(), page)?;
+                        let kind = file.unix_mode().unwrap_or(0) & 0xf000;
+                        let expected = if s.folder { 0x4000 } else { 0x8000 };
                         if file.size() != s.size
                             || file.crc32() != s.crc
                             || name.ends_with('/') != s.folder
                             || file.is_symlink()
                             || (action == 5
-                                && (!matches!(file.unix_mode().unwrap_or(0) & 0xf000, 0 | 0x8000)
-                                    || file.external_attributes() & 0x10 != 0))
+                                && ((kind != 0 && kind != expected)
+                                    || (!s.folder && file.external_attributes() & 0x10 != 0)))
                             || file.external_attributes() & REPARSE != 0
                             || name.trim_end_matches('/') != s.name
                             || file.encrypted()

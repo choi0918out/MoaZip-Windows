@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -33,7 +34,7 @@ namespace Moa {
                 Btn("Cancel").IsEnabled=false;
                 Text("Pending").Text="Windows에서 실행 확인 중";
             }));
-            var info=new ProcessStartInfo {UseShellExecute=true,FileName=program.FileName,WorkingDirectory=program.DirectoryName};
+            var info=new ProcessStartInfo {UseShellExecute=true,FileName=program.FileName,WorkingDirectory=Path.GetDirectoryName(program.FileName)};
             Action wait;
             try {
 #if MOAZIP_RELEASE
@@ -43,9 +44,10 @@ namespace Moa {
 #endif
             } catch(Win32Exception error) {
                 if(error.NativeErrorCode==1223)throw new OperationCanceledException();
-                throw new IOException("프로그램을 시작하지 못했습니다.\n"+error.Message+"\nDLL이나 데이터가 필요하면 전체 풀기를 이용하세요.");
+                throw new IOException("프로그램을 시작하지 못했습니다.\n"+error.Message);
             }
             if(wait==null)throw new IOException("프로그램을 시작하지 못했습니다.");
+            program.ReleaseFiles();
             var thread=new Thread(new ThreadStart(delegate {
                 try {wait();}
                 catch(Win32Exception) {}
@@ -64,18 +66,18 @@ namespace Moa {
             }
             bool started=false;
             try {
-                source.CheckLaunch(item);
+                long total=source.CheckLaunch(item);
                 confirmingProgram=true;
-                if(!Prompt.RunProgram(Window,source,item) || closing || archive!=source || !Window.IsVisible)return;
+                if(!Prompt.RunProgram(Window,source,item,total) || closing || archive!=source || !Window.IsVisible)return;
                 confirmingProgram=false;
-                await Run("실행 파일 확인 및 압축 푸는 중",job=>{
+                await Run("실행 준비를 위해 전체 압축 푸는 중",job=>{
                     var program=source.PrepareProgram(item,job);
                     try {
                         StartAndWatch(program,key,job);
                         started=true;
                     } finally {if(!started)program.Dispose();}
                 },secret,p=>{secret=p;Text("Status").Text="실행을 요청했습니다.    "+item.Name;},
-                    source.FileName,secret==null && item.Encrypted);
+                    source.FileName,secret==null && source.Items.Any(e=>e.Encrypted));
             } catch(Exception e) {if(!closing)Error(e.Message);}
             finally {
                 confirmingProgram=false;startingProgram=false;
@@ -85,18 +87,19 @@ namespace Moa {
     }
 
     internal partial class Prompt {
-        internal static bool RunProgram(Window owner,Archive source,Entry item) {
+        internal static bool RunProgram(Window owner,Archive source,Entry item,long total) {
             var p=new Prompt(owner,"프로그램을 실행할까요?","실행");
             p.win.Width=520;
             p.submit.IsDefault=false;
             p.body.Children.Add(new TextBlock{Text=item.Name,FontSize=17,FontWeight=FontWeights.SemiBold,
                 Margin=new Thickness(0,12,0,0),TextWrapping=TextWrapping.Wrap});
-            p.Note("압축 파일    "+source.FileName+"\n내부 경로    "+item.Relative+"\n크기    "+Entry.Bytes(item.Size));
+            p.Note("압축 파일    "+source.FileName+"\n내부 경로    "+item.Relative+"\n실행 파일    "+Entry.Bytes(item.Size)+
+                "\n전체 풀기    "+Entry.Bytes(total)+"    ·    임시 드라이브 여유 공간    "+Entry.Bytes(Archive.LaunchSpace()));
             p.body.Children.Add(new Border{Background=p.Tone("Soft"),Padding=new Thickness(14,11,14,11),
                 Margin=new Thickness(0,10,0,0),CornerRadius=new CornerRadius(8),
-                Child=new TextBlock{Text="실행 파일은 PC의 파일이나 설정을 변경할 수 있습니다.\n출처를 신뢰하는 경우에만 실행하세요.",
+                Child=new TextBlock{Text="EXE와 함께 불러오는 DLL도 PC의 파일이나 설정을 변경할 수 있습니다. 압축 파일 전체의 출처를 신뢰할 때만 실행하세요.",
                     LineHeight=23,TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold,Foreground=p.Tone("AccentText")}});
-            p.Note("이 EXE 하나만 임시 폴더에 풉니다. DLL이나 데이터 파일이 함께 필요하면 취소하고 전체 풀기를 이용하세요.");
+            p.Note("DLL과 데이터 등 모든 항목을 새 임시 폴더에 원래 구조대로 풀고, 선택한 EXE만 해당 폴더에서 실행합니다. 종료 후 변경되지 않은 임시 파일은 정리합니다.");
             var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,18,0,0)};
             var cancel=new Button{Content="취소",IsCancel=true,IsDefault=true,MinWidth=98,Margin=new Thickness(0,0,8,0)};
             cancel.Click+=delegate{p.win.DialogResult=false;};
