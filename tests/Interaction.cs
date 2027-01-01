@@ -520,6 +520,31 @@ class Interaction {
         if(Archive.Open(zip,new Job()).Items.Count!=1 || File.ReadAllText(file)!="second")throw new Exception("Selection delete");
         app.Switch(0);
         Console.WriteLine("Edit cancellation, duplicate prompt, folder refresh, multi-delete and original files PASS");
+        foreach(string extension in new[]{"zip","jpeg","png","webp"}) {
+            string kind=extension=="png"?"PNG":extension=="webp"?"WebP":"JPG";
+            string image=Path.Combine(root,"표지."+(extension=="zip"?"jpg":extension));
+            string covered=Path.Combine(root,"표지 편집."+extension);
+            byte[] prefix=RepackSample.Image(kind,true);
+            File.WriteAllBytes(image,prefix);
+            Archive.CreateWithImage(new[]{file},covered,5,new Job(),image);
+            if(extension=="jpeg")app.Start(new[]{covered});
+            else app.Open(covered);
+            Wait(()=>table.Items.Count==1 && ((Border)w.FindName("Shade")).Visibility==Visibility.Collapsed);
+            if(!((Button)w.FindName("EditAdd")).IsEnabled || !((Button)w.FindName("EditFolder")).IsEnabled)
+                throw new Exception("Image ZIP edit disabled "+extension);
+            answer(null,false);
+            app.ReceiveDrop(new[]{folder},table);
+            Wait(()=>responded && table.Items.Count==2);
+            table.SelectAll();
+            if(!((Button)w.FindName("EditDelete")).IsEnabled)throw new Exception("Image ZIP delete disabled");
+            answer(null,false);
+            Click((Button)w.FindName("EditDelete"));
+            Wait(()=>responded && table.Items.Count==0);
+            if(!prefix.SequenceEqual(File.ReadAllBytes(covered).Take(prefix.Length)) ||
+                Archive.Open(covered,new Job()).Items.Count!=0)throw new Exception("Image ZIP delete");
+            app.Switch(0);
+        }
+        Console.WriteLine("Image ZIP open, add buttons, folder drop, delete all and refresh PASS");
     }
     static void CheckOpen(App app,string root) {
         string folder=Directory.CreateDirectory(Path.Combine(root,"더블클릭 테스트")).FullName;

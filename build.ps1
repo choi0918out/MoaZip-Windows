@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
-$version = '2.15.1'
+$version = '2.15.2'
 $dist = "dist\$version\MoaZip"
 $package = "dist\MoaZip-$version-win-x64.zip"
 New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
@@ -69,7 +69,7 @@ if ($Test) {
     }
     & .\build\Smoke.exe
     Assert-ProcessExit
-    & $compiler @flags /out:build\EditTest.exe /r:System.IO.Compression.dll @core tests\EditTest.cs
+    & $compiler @flags /out:build\EditTest.exe /r:System.IO.Compression.dll /r:System.Drawing.dll @core tests\EditTest.cs tests\RepackSample.cs
     Assert-ProcessExit
     & .\build\EditTest.exe
     Assert-ProcessExit

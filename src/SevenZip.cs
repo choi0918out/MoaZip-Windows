@@ -147,6 +147,7 @@ namespace Moa {
         readonly Stream data;
         readonly CancellationToken token;
         readonly long limit;
+        internal long Start;
         internal Action<long> OnPosition {get;set;}
         internal long Length {get{return data.Length;}}
         readonly byte[] buf;
@@ -163,13 +164,18 @@ namespace Moa {
             if(written!=IntPtr.Zero) Marshal.WriteInt32(written,(int)size);
         }
         public void Seek(long offset,uint origin,IntPtr position) {
-            long result=data.Seek(offset,(SeekOrigin)origin);
+            if(Start!=0) {
+                offset=checked(offset+(origin==0?Start:origin==1?data.Position:data.Length));
+                if(offset<Start)throw new IOException("잘못된 압축 파일 위치입니다.");
+                origin=0;
+            }
+            long result=data.Seek(offset,(SeekOrigin)origin)-Start;
             if(result>limit) throw new InvalidDataException();
             if(position!=IntPtr.Zero) Marshal.WriteInt64(position,result);
         }
         public void SetSize(long size) {
-            if(size>limit) throw new InvalidDataException();
-            data.SetLength(size);
+            if(size<0 || size>limit) throw new InvalidDataException();
+            data.SetLength(checked(Start+size));
         }
         public void Dispose() { data.Dispose(); }
     }

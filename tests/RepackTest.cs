@@ -300,6 +300,11 @@ class RepackTest {
             largeResult.InspectRepack(new Job()).Prefix==new FileInfo(large).Length,"이미지 안의 ZIP 무시");
         largeResult.Repack(largeZip+".zip",5,new Job());
         Check(Archive.Open(largeZip+".zip",new Job()).Items.Single().Name==Path.GetFileName(data),"큰 이미지 다시 압축");
+        var edit=largeResult.PlanEdit("",new[]{fake},null,CancellationToken.None);
+        largeResult=largeResult.CommitEdit(edit,DuplicateAction.Rename,5,new Job());
+        var prefix=File.ReadAllBytes(large);
+        Check(largeResult.Items.Count==2 && prefix.SequenceEqual(File.ReadAllBytes(largeZip).Take(prefix.Length)) &&
+            Archive.Open(largeZip,new Job()).Items.Any(x=>x.Name==Path.GetFileName(fake)),"큰 이미지 안의 가짜 ZIP을 유지하며 편집");
         var selected=new CoverSource(image);
         File.WriteAllBytes(image,new byte[]{255,216,255,217});
         Reject(()=>RustZip.PreviewImage(selected,new Job()),"변경");

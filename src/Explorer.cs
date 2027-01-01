@@ -286,7 +286,8 @@ namespace Moa {
                     await OpenArchive(path);return;
                 }
                 if(action.ArchiveOnly) {
-                    if(!File.Exists(path) || !Archive.Known(path))throw new IOException("지원되는 압축 파일을 선택해 주세요.");
+                    if(!File.Exists(path) || !(Archive.Known(path) || (action.Id=="open" && Archive.ImageArchive(path))))
+                        throw new IOException("지원되는 압축 파일을 선택해 주세요.");
                     if(!await OpenArchive(path))return;
                     switch(action.Id) {
                         case "open":return;

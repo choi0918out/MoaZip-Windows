@@ -200,7 +200,7 @@ namespace Moa {
     }
     internal enum ExtractMode { Folder, Smart, Here }
     public partial class Archive {
-        public const string Filter="압축 파일|*.zip;*.zst;*.zstd;*.tzst;*.lz4;*.7z;*.7z.001;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz;*.cab;*.iso;*.jar;*.zipx;*.apk;*.epub|모든 파일|*.*";
+        public const string Filter="압축 파일|*.zip;*.zst;*.zstd;*.tzst;*.lz4;*.7z;*.7z.001;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz;*.cab;*.iso;*.jar;*.zipx;*.apk;*.epub|ZIP이 붙은 이미지|*.jpg;*.jpeg;*.png;*.webp|모든 파일|*.*";
         // FileName always identifies the physical source, including for zone and overwrite protection.
         public string FileName {get;private set;}
         byte[] embedded;
@@ -345,7 +345,7 @@ namespace Moa {
                         if(code==1 && f is FileStream) {
                             string kind;
                             long end=ImageEnd(f,job.Token,out kind);
-                            if(end>0 && Signature(f,end,80,75,3,4)) {
+                            if(end>0 && ZipStart(f,end)) {
                                 imageStart=end;
                                 imageKind=kind;
                             }

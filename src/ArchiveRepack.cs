@@ -14,8 +14,8 @@ namespace Moa {
     }
 
     public partial class Archive {
-        const string SecretLimit="암호가 사라지는 것을 막기 위해 파일 이름이나 내용이 암호화된 압축 파일은 다시 압축할 수 없습니다.";
-        const string SpecialLimit="분할 파일이나 특수 압축 파일은 다시 압축할 수 없습니다.";
+        const string SecretLimit="암호 보호를 유지하기 위해 파일 이름이나 내용이 암호화된 압축 파일은 변경할 수 없습니다.";
+        const string SpecialLimit="분할 파일이나 특수 압축 파일은 변경할 수 없습니다.";
         internal string RepackLimit {
             get {
                 if(embedded!=null)return "내부 압축 파일은 먼저 밖으로 꺼낸 뒤 다시 열어 주세요.";
@@ -60,8 +60,9 @@ namespace Moa {
                 throw new InvalidDataException(SpecialLimit);
             var layout=new RepackLayout{Prefix=offset,Tail=Length-offset-size};
             if(!layout.Extra)return layout;
-            if(format!=1 || !Path.GetExtension(FileName).Equals(".zip",StringComparison.OrdinalIgnoreCase) ||
-                !Signature(file,offset,0x50,0x4b,3,4) ||
+            string extension=Path.GetExtension(FileName).ToLowerInvariant();
+            if(format!=1 || (extension!=".zip" && (imageKind==null || CoverSource.ImageKind(extension)!=imageKind)) ||
+                !ZipStart(file,offset) ||
                 (offset!=0 && (Signature(file,0,0x50,0x4b,7,8) || Signature(file,0,0x50,0x4b,3,4))) ||
                 (layout.Tail!=0 && Signature(file,offset+size,0x50,0x4b,3,4)))
                 throw new InvalidDataException(SpecialLimit);
@@ -199,13 +200,18 @@ namespace Moa {
                         throw new InvalidDataException("새 ZIP의 시작 위치 또는 크기가 다릅니다.");
                     if(!encrypted)CheckRepackSource(r,job);
                 }
-                using(var verify=new RepackVerifier{Secret=job.Secret,Token=job.Token,Meter=job.Meter,Report=job.Report,Items=Items,Hashes=hashes}) {
-                    int hr=r.Extract(Expand(null),count,0,verify);
-                    verify.Check(hr,"새 압축 파일의 무결성 검사에 실패했습니다.");
-                    if(verify.Completed!=count || hashes.Count!=0)throw new InvalidDataException("검사하지 못한 항목이 있습니다.");
-                }
+                StreamHashes(r,hashes,job,false);
             });
             if(job.Meter!=null)job.Meter.Finish();
+        }
+        void StreamHashes(IReader reader,Dictionary<string,byte[]> hashes,Job job,bool collect) {
+            if(Items.Count!=0)using(var verify=new RepackVerifier{Secret=job.Secret,Token=job.Token,Meter=job.Meter,
+                Report=job.Report,Items=Items,Hashes=hashes,Collect=collect}) {
+                int hr=reader.Extract(Expand(null),(uint)Items.Count,0,verify);
+                verify.Check(hr,"압축 파일의 무결성 검사에 실패했습니다.");
+                if(verify.Completed!=Items.Count)throw new InvalidDataException("검사하지 못한 항목이 있습니다.");
+            }
+            if(!collect && hashes.Count!=0)throw new InvalidDataException("검사하지 못한 파일이 있습니다.");
         }
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
         static extern bool CreateDirectory(string path,IntPtr security);
@@ -297,6 +303,7 @@ namespace Moa {
     public sealed class RepackVerifier : Job,IExtract,IWrite,IDisposable {
         internal List<Entry> Items;
         internal Dictionary<string,byte[]> Hashes;
+        internal bool Collect;
         readonly SHA256 sha=SHA256.Create();
         readonly byte[] buffer=new byte[131072];
         Entry current;
@@ -322,13 +329,14 @@ namespace Moa {
             if(written!=IntPtr.Zero)Marshal.WriteInt32(written,(int)size);
         }
         public void SetOperationResult(int result) {
-            if(result!=0)throw Error=new InvalidDataException("새 압축 파일이 손상되었습니다.\n"+current.Relative);
+            if(result!=0)throw Error=new InvalidDataException("압축 파일이 손상되었습니다.\n"+current.Relative);
             if(!current.Folder) {
                 sha.TransformFinalBlock(buffer,0,0);
                 byte[] hash;
-                if(bytes!=current.Size || !Hashes.TryGetValue(current.Relative,out hash) || !hash.SequenceEqual(sha.Hash))
+                if(bytes!=current.Size || (!Collect && (!Hashes.TryGetValue(current.Relative,out hash) || !hash.SequenceEqual(sha.Hash))))
                     throw Error=new InvalidDataException("원본과 파일 내용이 다릅니다.\n"+current.Relative);
-                Hashes.Remove(current.Relative);
+                if(Collect)Hashes.Add(current.Relative,sha.Hash);
+                else Hashes.Remove(current.Relative);
                 sha.Initialize();
             }
             Completed++;

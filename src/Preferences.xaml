@@ -74,7 +74,7 @@
  <Border Name="SettingsSide" Background="{DynamicResource Page}" BorderThickness="0,0,1,0" BorderBrush="{DynamicResource Line}" Padding="12,24,12,18">
   <DockPanel>
    <TextBlock Text="설정" FontSize="22" FontWeight="Bold" DockPanel.Dock="Top" Margin="10,0,0,14"/>
-   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.15.1" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
+   <TextBlock DockPanel.Dock="Bottom" Text="모아집   2.15.2" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,8,0,0"/>
    <StackPanel>
     <Button Name="Page0" Style="{StaticResource Tab}" Content="화면 꾸미기" Tag="&#xE790;"/>
     <Button Name="Page3" Style="{StaticResource Tab}" Content="파일 목록" Tag="&#xE8FD;"/>

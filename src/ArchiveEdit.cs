@@ -46,13 +46,15 @@ namespace Moa {
                 if(editingLimit!=null)return editingLimit;
                 var ext=Path.GetExtension(FileName).ToLowerInvariant();
                 if(embedded!=null)return editingLimit="내부 압축 파일은 밖으로 꺼내서 편집하세요.";
-                if(ext!=".zip" && ext!=".7z")return editingLimit="일반 ZIP과 7Z 파일만 편집할 수 있습니다.";
+                if(ext!=".zip" && ext!=".7z" && !(format==1 && imageKind!=null && CoverSource.ImageKind(ext)==imageKind))
+                    return editingLimit="ZIP과 7Z 파일만 편집할 수 있습니다.";
                 if(protectedHeader || Items.Any(x=>x.Encrypted))return editingLimit="암호화된 압축 파일은 읽기 전용입니다.";
                 return editingLimit="";
             }
         }
         void CheckEditable() {
             if(EditLimit!="")throw new IOException(EditLimit);
+            CheckParents(Path.GetDirectoryName(FileName));
             NoLink(FileName);
             var file=new FileInfo(FileName);
             if(file.IsReadOnly || (file.Attributes&FileAttributes.System)!=0)throw new IOException("읽기 전용 파일은 편집할 수 없습니다.");
@@ -121,39 +123,81 @@ namespace Moa {
             if(plan.Added.Count==0)throw new IOException("새로 추가할 항목이 없습니다.");
             return plan;
         }
-        void WriteEdit(string temp,List<Entry> output,int level,Job job) {
+        // Decode only the bounded prefix, then use the same copy as the start of the output.
+        static void StageImage(FileStream guard,RepackLayout layout,string temp,Job job) {
+            if(layout.Prefix>256L*1024*1024)throw new IOException("256 MB 이하의 이미지만 편집할 수 있습니다.");
+            string picture=temp+"."+layout.Image;
+            bool created=false;
+            try {
+                using(var file=new FileStream(picture,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                    created=true;
+                    CopyBytes(guard,file,layout.Prefix,job.Token);
+                }
+                NoLink(picture);
+                RustZip.CheckImage(picture,job);
+                File.Move(picture,temp);
+                created=false;
+            } finally {if(created)File.Delete(picture);}
+        }
+        Dictionary<string,byte[]> EditHashes(IReader reader,List<Entry> output,Job job) {
+            var original=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+            if(job.Meter!=null) {
+                job.Meter.Describe("원본 내용 확인",false);
+                job.Meter.Begin(Storage.Route(new[]{FileName},null),0,Items.Count,"7-Zip · SHA-256",job.Settings.Mode);
+            }
+            StreamHashes(reader,original,job,true);
+            var added=output.Where(x=>x.Source!=null).ToDictionary(x=>x.Relative,StringComparer.Ordinal);
+            var hashes=added.Count==0?new Dictionary<string,byte[]>(StringComparer.Ordinal):HashFiles(null,added,job);
+            foreach(var item in output)if(item.Source==null && !item.Folder)hashes.Add(item.Relative,original[item.Relative]);
+            return hashes;
+        }
+        long WriteEdit(FileStream guard,string temp,List<Entry> output,int level,Job job,out Dictionary<string,byte[]> hashes) {
             int code=Codes(FileName)[0];
-            // A Rust listing has no open native reader. Reopen the same physical file
-            // and verify the index mapping before passing old item IDs to IOutArchive.
+            // Even a Rust listing must agree with the actual native reader used by Update.
             var reader=new Archive(FileName){format=code,Length=Length,stamp=stamp,Names=Names};
+            Dictionary<string,byte[]> expected=null;
             reader.WithReader(job,r=>{
-                uint count;r.Count(out count);
-                if(count!=Items.Count || reader.protectedHeader)throw new IOException("편집할 압축 파일을 다시 확인하세요.");
-                Prop size;r.ArchiveProperty(44,out size);
-                if(((long?)size.Take()??Length)!=Length)throw new IOException("추가 데이터나 분할 영역이 있는 파일은 편집할 수 없습니다.");
-                for(uint i=0;i<count;i++) {
-                    job.Token.ThrowIfCancellationRequested();
-                    var original=Items[(int)i];
-                    var entry=reader.ReadEntry(r,i);
-                    if(entry.Encrypted || entry.Relative!=original.Relative || entry.Folder!=original.Folder ||
-                       (!entry.Folder && (entry.Size!=original.Size || entry.Crc!=original.Crc)))
-                        throw new IOException("파일명 또는 항목 정보가 달라 편집을 중단했습니다.\n"+original.Relative);
+                var layout=reader.ReadRepackLayout(r,guard);
+                if(layout.Tail!=0 || (layout.Prefix!=0 && layout.Image==null) ||
+                    (layout.Prefix==0 && !(code==1?ZipStart(guard,0):Signature(guard,0,55,122))))
+                    throw new IOException("추가 데이터나 분할 영역이 있는 파일은 편집할 수 없습니다.");
+                if(layout.Image!=null) {
+                    if(!sourceIdentity.Same(guard.SafeFileHandle))throw new IOException("압축 파일이 변경되었거나 연결된 파일입니다. 다시 열어 주세요.");
+                    CheckRepackSource(r,job);
+                    StageImage(guard,layout,temp,job);
+                    expected=EditHashes(r,output,job);
+                } else {
+                    uint count;r.Count(out count);
+                    if(count!=Items.Count || reader.protectedHeader)throw new IOException("편집할 압축 파일을 다시 확인하세요.");
+                    for(uint i=0;i<count;i++) {
+                        job.Token.ThrowIfCancellationRequested();
+                        var original=Items[(int)i];
+                        var entry=reader.ReadEntry(r,i);
+                        if(entry.Encrypted || entry.Relative!=original.Relative || entry.Folder!=original.Folder ||
+                           (!entry.Folder && (entry.Size!=original.Size || entry.Crc!=original.Crc)))
+                            throw new IOException("파일명 또는 항목 정보가 달라 편집을 중단했습니다.\n"+original.Relative);
+                    }
                 }
                 job.Route=Storage.Route(new[]{FileName},temp);
-                if(job.Meter!=null)job.Meter.Describe(FormatName(FileName)+" 편집",true);
+                if(job.Meter!=null)job.Meter.Describe(code==1?"ZIP 편집":"7Z 편집",true);
                 int threads=job.Configure(code==1?Math.Min(6,Math.Max(1,output.Count(x=>x.Source!=null && !x.Folder))):2,
                     false,output.Count,"7-Zip").Threads;
                 var options=new Dictionary<string,Prop>{{"x",Prop.Number(level)},{"mt",Prop.Number(threads)}};
                 if(code==1)options["cu"]=Prop.Bool(true);
                 ((IOptions)r).Set(options.Keys.ToArray(),options.Values.ToArray(),(uint)options.Count);
-                using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
-                using(var stream=new Output(file,job.Token))
+                if(layout.Image!=null)NoLink(temp);
+                using(var file=new FileStream(temp,layout.Image==null?FileMode.CreateNew:FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                using(var stream=new Output(file,job.Token){Start=layout.Prefix})
                 using(var op=new Packing{Items=output,Token=job.Token,Meter=job.Meter,Report=job.Report}) {
+                    if(file.Length!=layout.Prefix)throw new InvalidDataException("이미지 크기가 변경되었습니다.");
+                    file.Position=layout.Prefix;
                     int hr=((IWriter)r).Update(stream,(uint)output.Count,op);
                     op.Check(hr,"편집한 압축 파일을 저장할 수 없습니다. 여유 공간과 파일 상태를 확인하세요.");
                     file.Flush(true);
                 }
             });
+            hashes=expected;
+            return reader.imageStart;
         }
         internal Archive CommitEdit(ArchiveEdit plan,DuplicateAction action,int level,Job job,Action verifying=null) {
             if(plan.Original!=this)throw new ArgumentException("압축 파일이 바뀌었습니다.");
@@ -164,32 +208,44 @@ namespace Moa {
             string temp=Path.Combine(Path.GetDirectoryName(FileName),".moa-"+Guid.NewGuid().ToString("N")+Path.GetExtension(FileName));
             try {
                 Archive verified;
+                long prefix;
                 using(var guard=File.OpenRead(FileName)) {
                     CheckEditable();
-                    int first=guard.ReadByte(),second=guard.ReadByte();
-                    if(Names!=null?(first!=80 || second!=75):(first!=55 || second!=122))
-                        throw new IOException("일반 ZIP 또는 7Z 압축 파일만 편집할 수 있습니다.");
-                    WriteEdit(temp,entries,level,job);
+                    Dictionary<string,byte[]> hashes;
+                    prefix=WriteEdit(guard,temp,entries,level,job,out hashes);
                     job.Token.ThrowIfCancellationRequested();
                     if(verifying!=null)verifying();
+                    job.Token.ThrowIfCancellationRequested();
+                    NoLink(temp);
                     // Writing the zone can update the modification time used by Open.
                     string zone=ReadZone(FileName);
                     if(zone!=null)Mark(temp,zone);
+                    // File.Replace inherits the original creation time. Match it before taking the new identity.
+                    if(prefix!=0)File.SetCreationTimeUtc(temp,File.GetCreationTimeUtc(FileName));
                     var test=new Job{Token=job.Token,Settings=job.Settings,Meter=job.Meter};
-                    verified=Open(temp,test,Names==null?0:Names.Requested);
-                    var expected=entries.ToDictionary(x=>x.Relative,StringComparer.Ordinal);
-                    foreach(var item in verified.Items) {
-                        job.Token.ThrowIfCancellationRequested();
-                        Entry wanted;
-                        if(!expected.TryGetValue(item.Relative,out wanted) || wanted.Folder!=item.Folder ||
-                            (!item.Folder && (wanted.Size!=item.Size || (wanted.Source==null && wanted.Crc!=item.Crc))))
-                            throw new InvalidDataException("편집 결과의 파일 정보가 일치하지 않습니다.\n"+item.Relative);
-                        expected.Remove(item.Relative);
+                    using(var locked=File.OpenRead(temp)) {
+                        if(prefix!=0)VerifyImage(guard,locked,prefix,job.Token);
+                        verified=Open(temp,test,Names==null?0:Names.Requested);
+                        var expected=entries.ToDictionary(x=>x.Relative,StringComparer.Ordinal);
+                        if(prefix!=0)verified.VerifyRepack(expected,hashes,test,locked,prefix);
+                        else {
+                            foreach(var item in verified.Items) {
+                                job.Token.ThrowIfCancellationRequested();
+                                Entry wanted;
+                                if(!expected.TryGetValue(item.Relative,out wanted) || wanted.Folder!=item.Folder ||
+                                    (!item.Folder && (wanted.Size!=item.Size || (wanted.Source==null && wanted.Crc!=item.Crc))))
+                                    throw new InvalidDataException("편집 결과의 파일 정보가 일치하지 않습니다.\n"+item.Relative);
+                                expected.Remove(item.Relative);
+                            }
+                            if(expected.Count!=0)throw new InvalidDataException("편집 결과에서 일부 항목이 누락되었습니다.");
+                            if(verified.Items.Count!=0)verified.Extract(null,null,test);
+                        }
                     }
-                    if(expected.Count!=0)throw new InvalidDataException("편집 결과에서 일부 항목이 누락되었습니다.");
-                    if(verified.Items.Count!=0)verified.Extract(null,null,test);
                 }
                 CheckEditable();
+                if(prefix!=0)using(var original=File.OpenRead(FileName))
+                    if(!sourceIdentity.Same(original.SafeFileHandle))
+                        throw new IOException("압축 파일이 변경되었습니다. 다시 열어 주세요.");
                 job.Token.ThrowIfCancellationRequested();
                 File.Replace(temp,FileName,null);
                 verified.FileName=FileName;

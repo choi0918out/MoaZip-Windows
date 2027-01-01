@@ -13,15 +13,19 @@ namespace Moa {
             PathName=Path.GetFullPath(path);
             Archive.Validate(Path.GetFileName(PathName));
             Extension=Path.GetExtension(PathName).ToLowerInvariant();
-            switch(Extension) {
-                case ".jpeg":case ".jpg":Kind="JPG";break;
-                case ".png":Kind="PNG";break;
-                case ".webp":Kind="WebP";break;
-                default:throw new IOException("JPG, JPEG, PNG 또는 WebP 이미지를 선택해 주세요.");
-            }
+            Kind=ImageKind(Extension);
+            if(Kind==null)throw new IOException("JPG, JPEG, PNG 또는 WebP 이미지를 선택해 주세요.");
             Archive.CheckParents(Path.GetDirectoryName(PathName));
             Archive.NoLink(PathName);
             using(var file=File.OpenRead(PathName))identity=FileIdentity.Read(file.SafeFileHandle);
+        }
+        internal static string ImageKind(string extension) {
+            switch(extension) {
+                case ".jpeg":case ".jpg":return "JPG";
+                case ".png":return "PNG";
+                case ".webp":return "WebP";
+                default:return null;
+            }
         }
         internal void Check(FileStream file) {
             if(!identity.Same(file.SafeFileHandle))throw new IOException("이미지가 변경되었거나 연결된 파일입니다. 다른 파일을 선택해 주세요.");
@@ -29,6 +33,32 @@ namespace Moa {
     }
 
     public partial class Archive {
+        static bool ZipStart(Stream file,long offset) {
+            return Signature(file,offset,80,75,3,4) || Signature(file,offset,80,75,5,6);
+        }
+        // A single image dropped on the home screen normally starts compression.
+        // Only route it to Open when a ZIP follows its actual image container.
+        internal static bool ImageArchive(string path) {
+            string expected=CoverSource.ImageKind(Path.GetExtension(path).ToLowerInvariant());
+            if(expected==null)return false;
+            try {
+                using(var file=File.OpenRead(path)) {
+                    if(file.Length<22)return false;
+                    // Ordinary photos usually have no ZIP end record. Avoid scanning their pixels.
+                    byte[] tail=new byte[Math.Min(file.Length,65557)];
+                    file.Position=file.Length-tail.Length;
+                    if(file.Read(tail,0,tail.Length)!=tail.Length)return false;
+                    for(int i=tail.Length-22;i>=0;i--) {
+                        if(tail[i]!=80 || tail[i+1]!=75 || tail[i+2]!=5 || tail[i+3]!=6 ||
+                            i+22+BitConverter.ToUInt16(tail,i+20)!=tail.Length)continue;
+                        string kind;
+                        long end=ImageEnd(file,CancellationToken.None,out kind);
+                        return end>0 && expected==kind && ZipStart(file,end);
+                    }
+                }
+            } catch(IOException){} catch(UnauthorizedAccessException){}
+            return false;
+        }
         // Locate the end of the image by following its container. Never scan
         // comments, pixels or metadata for ZIP signatures.
         static long ImageEnd(Stream f,CancellationToken token,out string kind) {

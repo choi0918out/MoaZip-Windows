@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.15.1.0")]
+[assembly: AssemblyVersion("2.15.2.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -202,7 +202,7 @@ namespace Moa {
             if(mode==3 || (mode!=2 && args.Length>1 && args.All(p=>Archive.Known(p) && File.Exists(p)))) {
                 EnterBatch();AddBatch(args);return;
             }
-            if(mode!=2 && args.Length==1 && File.Exists(args[0]) && Archive.Known(args[0])) Open(args[0]);
+            if(mode!=2 && args.Length==1 && File.Exists(args[0]) && (Archive.Known(args[0]) || Archive.ImageArchive(args[0]))) Open(args[0]);
             else { if(mode!=2) Switch(2); Add(args); }
         }
         void Choose() {
