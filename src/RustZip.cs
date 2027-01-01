@@ -45,7 +45,7 @@ namespace Moa {
         static void Stop(Process p) {
             try {if(!p.HasExited) p.Kill();} catch(InvalidOperationException){} catch(System.ComponentModel.Win32Exception){}
         }
-        static bool Run(int mode,string path,List<Entry> items,Job job,Action<BinaryWriter> send,int codec,ZipNames names=null,MemoryStream preview=null) {
+        static bool Run(int mode,string path,List<Entry> items,Job job,Action<BinaryWriter> send,int codec,ZipNames names=null,Stream preview=null) {
             job.Token.ThrowIfCancellationRequested();
             long total=codec!=0 && mode!=1?new FileInfo(path).Length:items.Sum(e=>e.Size);
             var seen=codec!=0 && mode==2?new HashSet<string>(StringComparer.OrdinalIgnoreCase):null;
@@ -78,7 +78,7 @@ namespace Moa {
 #if BENCHMARK
                             if(tag==2) ZipBenchmark.Sample(p);
 #endif
-                            if(tag==8 && mode==4 && preview!=null) {
+                            if(tag==8 && (mode==4 || mode==5) && preview!=null) {
                                 int count=r.ReadInt32();
                                 if(count<=0 || count>524288 || count>items[0].Size-preview.Position)
                                     throw new InvalidDataException("미리보기 데이터의 크기가 올바르지 않습니다.");
@@ -143,8 +143,8 @@ namespace Moa {
                 }
             },codec);
         }
-        internal static void Extract(string file,string stage,List<Entry> items,Job job,int page,int codec=0,MemoryStream preview=null) {
-            Run(preview==null?3:4,file,items,job,w=>{
+        internal static void Extract(string file,string stage,List<Entry> items,Job job,int page,int codec=0,Stream preview=null) {
+            Run(preview==null?3:preview is FileStream?5:4,file,items,job,w=>{
                 if(codec==0)w.Write(page);Put(w,stage??"");w.Write(items.Count);
                 foreach(var e in items) {
                     job.Token.ThrowIfCancellationRequested();

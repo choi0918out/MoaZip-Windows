@@ -359,11 +359,11 @@ pub(super) fn run(
     }
     let (target, wanted, buffer) = match action {
         2 => (String::new(), None, BUFFER),
-        3 | 4 => {
+        3..=5 => {
             let limits = Limits::read(r)?;
             let (target, items) = selection(r)?;
-            if action == 4 {
-                check_preview(&target, &items)?;
+            if action >= 4 {
+                check_stream(&target, &items, action)?;
             }
             let mut wanted = HashMap::new();
             for item in items {
@@ -399,7 +399,7 @@ pub(super) fn run(
         index: 0,
         completed: 0,
         target,
-        preview: action == 4,
+        preview: action >= 4,
         wanted,
         buf: vec![0; buffer],
     };

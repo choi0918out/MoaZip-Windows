@@ -143,7 +143,7 @@ namespace Moa {
     [ClassInterface(ClassInterfaceType.None)]
     public sealed class Unpacking : Job, IExtract, IDisposable {
         internal List<Entry> Items;
-        internal MemoryStream Preview {get;set;}
+        internal Stream Preview {get;set;}
         internal long PreviewSize {get;private set;}
         internal string Root;
         internal HashSet<uint> Wanted;
@@ -325,6 +325,7 @@ namespace Moa {
             using(Stream f=embedded!=null?(Stream)new MemoryStream(embedded,false):Volumes.First(FileName)?(Stream)new Volumes(FileName,0,job.Token):File.OpenRead(FileName))
             using(var input=new Input(f,job.Token)) {
                 if(embedded==null && format!=0 && (Length!=f.Length || stamp!=File.GetLastWriteTimeUtc(FileName))) throw new IOException("압축 파일이 바뀌었습니다. 다시 열어 주세요.");
+                if(format==0 && f is FileStream)sourceIdentity=FileIdentity.Read(((FileStream)f).SafeFileHandle);
                 var set=f as Volumes;
                 if(set!=null) {
                     if(volumes!=null && !volumes.SequenceEqual(set.Stamps)) throw new IOException("분할 파일이 바뀌었습니다. 다시 열어 주세요.");
@@ -369,6 +370,7 @@ namespace Moa {
             }
             if((a.Names!=null || a.Codec!=0) && RustZip.Available) {
                 using(var guard=File.OpenRead(a.FileName)) {
+                    a.sourceIdentity=FileIdentity.Read(guard.SafeFileHandle);
                     a.stamp=File.GetLastWriteTimeUtc(a.FileName);
                     a.Length=guard.Length;
                     if(RustZip.List(a.FileName,a.Items,job,a.Names,a.Codec)) {

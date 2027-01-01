@@ -107,6 +107,7 @@ namespace Moa {
         internal bool OpenRow(Entry item) {
             if(mode!=1 || active!=null || item==null)return false;
             if(item.Folder)Navigate(rootFolder.Find(item.Relative));
+            else if(archive.CanLaunch(item))LaunchExecutable(item);
             else if(PreviewData.Kind(item)!=PreviewKind.None)OpenPreview(item);
             else Extract(true,false,item);
             return true;

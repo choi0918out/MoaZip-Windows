@@ -263,6 +263,84 @@ class Interaction {
         Console.WriteLine("Default pack, extract, save, cancel, reset and batch preset PASS");
         Console.WriteLine("Appearance preview, save, reset, shortcut, custom colors, cancel PASS");
     }
+    static void LaunchInteraction(App app,string root) {
+        var w=app.Window;
+        var table=(DataGrid)w.FindName("List");
+        var shade=(Border)w.FindName("Shade");
+        string dir=Directory.CreateDirectory(Path.Combine(root,"설치 묶음")).FullName;
+        string file=Path.Combine(dir,"설치.ExE"),zip=Path.Combine(root,"실행 시험.zip");
+        File.WriteAllBytes(file,LaunchTest.Header());
+        File.WriteAllText(Path.Combine(dir,"다른.dll"),"추출되지 않음");
+        Archive.Create(new[]{dir},zip,1,new Job());
+        Archive.Mark(zip,"4");
+        int calls=0;
+        var released=new ManualResetEventSlim(false);
+        string folder=null;
+        System.Diagnostics.ProcessStartInfo request=null;
+        app.ProgramStarter=info=>{
+            request=info;folder=info.WorkingDirectory;
+            int count=Interlocked.Increment(ref calls);
+            if(count==1)throw new System.ComponentModel.Win32Exception(1223);
+            if(count==2)throw new System.ComponentModel.Win32Exception(193);
+            return delegate {released.Wait(TimeSpan.FromSeconds(8));};
+        };
+        app.Open(zip);Wait(()=>table.Items.Count==1 && shade.Visibility==Visibility.Collapsed);
+        app.OpenRow((Entry)table.Items[0]);
+        var item=table.Items.Cast<Entry>().Single(e=>e.Name=="설치.ExE");
+        table.SelectedItem=item;
+        if(((Button)w.FindName("PreviewItem")).IsEnabled || calls!=0)throw new Exception("EXE 미리보기 비활성화");
+        Action<bool> choose=cancel=>{
+            NextDialog(body=>{
+                var buttons=body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().ToArray();
+                var labels=String.Join(" ",body.Children.OfType<TextBlock>().Select(label=>label.Text));
+                if(!buttons[0].IsCancel || !buttons[0].IsDefault || buttons[1].IsDefault || !labels.Contains(item.Name) ||
+                    !labels.Contains(item.Relative) || !labels.Contains(zip) || !labels.Contains("DLL"))throw new Exception("실행 확인 기본값 및 경로");
+                if(cancel)Picture(body,"launch214");
+            },cancel);
+            app.OpenRow(item);
+        };
+        choose(true);
+        if(calls!=0 || shade.Visibility!=Visibility.Collapsed)throw new Exception("실행 확인 취소");
+        choose(false);
+        Click((Button)w.FindName("Cancel"));
+        Wait(()=>shade.Visibility==Visibility.Collapsed);
+        if(calls!=0)throw new Exception("준비 중 취소");
+        choose(false);
+        Wait(()=>shade.Visibility==Visibility.Collapsed);
+        if(calls!=1 || Directory.Exists(folder))throw new Exception("Windows 취소 후 정리");
+        string failure=null;
+        app.TestError=message=>failure=message;
+        choose(false);
+        Wait(()=>shade.Visibility==Visibility.Collapsed);
+        app.TestError=null;
+        if(calls!=2 || failure==null || !failure.Contains("시작하지 못했습니다") || Directory.Exists(folder))throw new Exception("실행 실패 안내 및 정리");
+        choose(false);
+        Wait(()=>shade.Visibility==Visibility.Collapsed);
+        try {
+            if(calls!=3 || request.FileName!=Path.Combine(folder,item.Name) || !Path.IsPathRooted(folder) ||
+                Archive.ReadZone(request.FileName)!="4" || !request.UseShellExecute || request.Arguments!="" || request.Verb!="" || Directory.GetFileSystemEntries(folder).Length!=1)
+                throw new Exception("Windows 기본 실행 옵션");
+            app.OpenRow(item);
+            if(calls!=3 || shade.Visibility!=Visibility.Collapsed)throw new Exception("중복 실행");
+        } finally {released.Set();}
+        Wait(()=>!Directory.Exists(folder));
+        released.Dispose();
+        app.Switch(0);
+        var closing=new App(new Vault(Path.Combine(root,"종료 상태")),Path.Combine(root,"종료 설정.txt"));
+        closing.ProgramStarter=app.ProgramStarter;
+        var win=closing.Window;
+        win.ShowInTaskbar=false;win.ShowActivated=false;win.WindowState=WindowState.Minimized;win.Show();
+        closing.Open(zip);
+        var grid=(DataGrid)win.FindName("List");
+        Wait(()=>grid.Items.Count==1 && ((Border)win.FindName("Shade")).Visibility==Visibility.Collapsed);
+        closing.OpenRow((Entry)grid.Items[0]);
+        NextDialog(body=>{});
+        closing.OpenRow(grid.Items.Cast<Entry>().Single(e=>e.Name=="설치.ExE"));
+        win.Close();
+        Wait(()=>!win.IsVisible);
+        if(calls!=3)throw new Exception("준비 중 창 닫기");
+        Console.WriteLine("EXE 확인, 기본 취소, 준비 중 취소와 종료, Windows 취소 및 시작 실패, 단일 파일, 중복 방지, 종료 정리 통과");
+    }
     static void RepackInteraction(App app,string root) {
         var w=app.Window;
         var table=(DataGrid)w.FindName("List");
@@ -452,6 +530,7 @@ class Interaction {
             StartupOpen(root);
             EditInteraction(app,root);
             RepackInteraction(app,root);
+            LaunchInteraction(app,root);
             NextDialog(b=>{
                 var master=(CheckBox)b.Children.OfType<Border>().First().Child;
                 master.IsChecked=true;

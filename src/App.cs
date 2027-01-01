@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.13.0.0")]
+[assembly: AssemblyVersion("2.14.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -33,7 +33,15 @@ namespace Moa {
         TextBlock Text(string name) {return C<TextBlock>(name);}
         Button Btn(string name) {return C<Button>(name);}
         void Visible(string name,bool visible) {C<UIElement>(name).Visibility=visible?Visibility.Visible:Visibility.Collapsed;}
-        void Error(string msg) {MessageBox.Show(Window,msg,"모아집",MessageBoxButton.OK,MessageBoxImage.Warning);}
+#if UPDATE_HTTP_TEST
+        internal Action<string> TestError {get;set;}
+#endif
+        void Error(string msg) {
+#if UPDATE_HTTP_TEST
+            if(TestError!=null){TestError(msg);return;}
+#endif
+            MessageBox.Show(Window,msg,"모아집",MessageBoxButton.OK,MessageBoxImage.Warning);
+        }
         void On(string name,Action action) { Btn(name).Click+=delegate{action();}; }
         readonly Vault vault;
         Performance settings;
@@ -276,6 +284,7 @@ namespace Moa {
             UpdateEditing(n);
             Btn("PreviewItem").IsEnabled=mode==1 && n==1 && PreviewData.Kind(table.SelectedItem as Entry)!=PreviewKind.None;
             Btn("PreviewItem").ToolTip=Btn("PreviewItem").IsEnabled?"파일 미리보기 또는 내부 압축 파일 열기  Space":
+                mode==1 && n==1 && archive!=null && archive.CanLaunch(table.SelectedItem as Entry)?"더블클릭 또는 Enter로 실행 여부를 확인합니다. 저장하려면 선택 풀기를 이용하세요.":
                 n==1?"미리보기를 지원하지 않는 항목입니다. 선택 풀기로 꺼낼 수 있습니다.":"사진, 텍스트 또는 압축 파일을 하나 선택하세요.";
             Btn("Selected").IsEnabled=n>0;Btn("Remove").IsEnabled=n>0;Btn("Save").IsEnabled=paths.Count>0;
             Visible("Empty",table.Items.Count==0);
@@ -314,7 +323,7 @@ namespace Moa {
             table.Items.Refresh(); Update();
         }
         void Cancel(){
-            if(active==null)return;
+            if(active==null || startingProgram)return;
             if(batchRunning)stopBatch=true;
             active.Cancel(); Btn("Cancel").IsEnabled=false;Text("Pending").Text="작업 취소 중…";
         }

@@ -465,11 +465,15 @@ fn selection(r: &mut impl Read) -> Result<(String, Vec<Selected>)> {
     }
     Ok((target, selected))
 }
-// A preview has one bounded, in-memory destination. Data is only shown after
-// the final success record (including the end-of-stream checksum check).
-fn check_preview(target: &str, items: &[Selected]) -> Result<()> {
-    if !target.is_empty() || items.len() != 1 || items[0].folder || items[0].size > 64 * MIB {
-        return Err("미리보기 범위를 확인해 주세요.".into());
+// Action 4 is a bounded memory preview. Action 5 streams to one file owned by
+// the caller. Neither accepts an output path or publishes data before verification.
+fn check_stream(target: &str, items: &[Selected], action: u32) -> Result<()> {
+    if !target.is_empty()
+        || items.len() != 1
+        || items[0].folder
+        || (action == 4 && items[0].size > 64 * MIB)
+    {
+        return Err("단일 파일 범위를 확인해 주세요.".into());
     }
     Ok(())
 }
@@ -484,13 +488,14 @@ fn unpack(
     w: &mut impl Write,
     zip: Reader,
     path: &Path,
-    preview: bool,
+    action: u32,
 ) -> Result<()> {
+    let preview = action >= 4;
     let limits = Limits::read(r)?;
     let page = u32_in(r)?;
     let (target, selected) = selection(r)?;
     if preview {
-        check_preview(&target, &selected)?;
+        check_stream(&target, &selected, action)?;
     }
     let root = Path::new(&target);
     if zip.has_duplicate_names() {
@@ -535,6 +540,9 @@ fn unpack(
                             || file.crc32() != s.crc
                             || name.ends_with('/') != s.folder
                             || file.is_symlink()
+                            || (action == 5
+                                && (!matches!(file.unix_mode().unwrap_or(0) & 0xf000, 0 | 0x8000)
+                                    || file.external_attributes() & 0x10 != 0))
                             || file.external_attributes() & REPARSE != 0
                             || name.trim_end_matches('/') != s.name
                             || file.encrypted()
@@ -625,7 +633,7 @@ fn run() -> Result<()> {
     } else {
         match action {
             1 => pack(&mut r, &mut w, &path)?,
-            2..=4 => {
+            2..=5 => {
                 let f = OpenOptions::new().read(true).share_mode(1).open(&path)?;
                 let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, f))?;
                 if action == 2 {
@@ -636,7 +644,7 @@ fn run() -> Result<()> {
                         return Ok(());
                     }
                 } else {
-                    unpack(&mut r, &mut w, zip, &path, action == 4)?;
+                    unpack(&mut r, &mut w, zip, &path, action)?;
                 }
             }
             _ => return Err("지원하지 않는 작업입니다.".into()),
