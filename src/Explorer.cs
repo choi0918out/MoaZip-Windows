@@ -34,7 +34,9 @@ namespace Moa {
             // Append to preserve the registry key numbers used by older versions.
             new ExplorerAction("eachzip","각각 ZIP으로 압축",false,true),
             new ExplorerAction("each7z","각각 7Z로 압축",false,true),
-            new ExplorerAction("eachfolder","각각 파일명 폴더에 풀기",true,true)
+            new ExplorerAction("eachfolder","각각 파일명 폴더에 풀기",true,true),
+            new ExplorerAction("cover","이미지 붙여 압축하기…",false,true),
+            new ExplorerAction("attach","이미지 붙이기…",true,true)
         };
         internal static string Destination(string source,string format,string folderOverride=null) {
             bool folder=Directory.Exists(source);
@@ -71,6 +73,7 @@ namespace Moa {
         const string Folders=@"Directory\shell\MoaZip.";
         const string Multiple=@"AllFilesystemObjects\shell\MoaZip.";
         const string ClassPath=@"Software\Classes\";
+        internal const string CoverQuery="(System.FileName:~>\".zip\" OR System.FileName:~>\".7z\")";
         internal static readonly Dictionary<string,string> Handlers=new Dictionary<string,string>{
             {"zip","{C7E8CE16-893E-4E40-A94F-BBF7598F0551}"},
             {"7z","{9EC4F63A-6D4E-4686-8F76-0EA6CDDF01CF}"},
@@ -104,6 +107,7 @@ namespace Moa {
                 if(!a.ArchiveOnly)yield return Folders+Verb(a.Id);
             }
             yield return Files+Verb("pack");yield return Folders+Verb("pack");yield return Files+Verb("unpack");
+            yield return Files+Verb("covermenu");
         }
         static void CheckOwner(RegistryKey key) {
             if((string)key.GetValue("MoaZipOwner")!=Owner)
@@ -146,20 +150,24 @@ namespace Moa {
             using(var command=key.CreateSubKey("command"))
                 command.SetValue("","\""+exe+"\" --explorer "+a.Id+" \"%1\"");
         }
-        void Write(string prefix,bool archive,ExplorerOptions options) {
+        void Write(string prefix,bool archive,ExplorerOptions options,bool coverMenu=false) {
             // Keep multi-item verbs outside static submenus, which can expose single-item
             // commands for a whole selection and skip the individual visibility checks.
-            var actions=ExplorerAction.All.Where(a=>options.Selected.Contains(a.Id) &&
+            // Filter the parent of a static submenu. Explorer may ignore AppliesTo on children.
+            bool split=archive && options.Layout==MenuLayout.Group && options.Selected.Contains("attach");
+            if(split && !coverMenu)Write(prefix,true,options,true);
+            var actions=ExplorerAction.All.Where(a=>options.Selected.Contains(a.Id) && (!split || coverMenu || a.Id!="attach") &&
                 (prefix==Multiple?a.Multiple:!a.Multiple && a.ArchiveOnly==archive));
             foreach(var group in actions.GroupBy(a=>!a.Multiple && (options.Layout==MenuLayout.Group ||
                 (options.Layout==MenuLayout.Primary && !a.Primary))?(archive?"unpack":"pack"):a.Id)) {
-                using(var key=user.CreateSubKey(ClassPath+prefix+Verb(group.Key))) {
+                using(var key=user.CreateSubKey(ClassPath+prefix+Verb(coverMenu?"covermenu":group.Key))) {
                     key.SetValue("MoaZipOwner",Owner);
                     key.SetValue("MoaZipPath",exe);
                     key.SetValue("MoaZipShowNames",options.ShowNames?1:0);
                     key.SetValue("MoaZipLayout",(int)options.Layout);
                     key.SetValue("MoaZipActions",options.Selected.ToArray());
-                    if(prefix==Files)key.SetValue("AppliesTo",archive?ArchiveQuery:"NOT ("+ArchiveQuery+")");
+                    if(prefix==Files)key.SetValue("AppliesTo",coverMenu || group.Key=="attach"?CoverQuery:
+                        split?ArchiveQuery+" AND NOT ("+CoverQuery+")":archive?ArchiveQuery:"NOT ("+ArchiveQuery+")");
                     if(group.Key!="pack" && group.Key!="unpack"){Command(key,group.Single(),options);continue;}
                     Describe(key,options.Layout==MenuLayout.Group?"모아집":"모아집 더 보기");
                     key.SetValue("SubCommands","");
@@ -282,15 +290,19 @@ namespace Moa {
                 string path=Path.GetFullPath(args[2]).TrimEnd('\\');
                 if(!File.Exists(path) && !Directory.Exists(path))throw new IOException("선택한 파일이나 폴더를 찾을 수 없습니다.");
                 // Older shell registrations can send a single archive to the compose verb.
-                if(action.Id=="compose" && File.Exists(path) && Archive.Known(path)) {
+                if((action.Id=="compose" || action.Id=="cover") && File.Exists(path) && Archive.Known(path)) {
                     await OpenArchive(path);return;
                 }
                 if(action.ArchiveOnly) {
+                    if(action.Id=="attach" && !path.EndsWith(".zip",StringComparison.OrdinalIgnoreCase) &&
+                        !path.EndsWith(".7z",StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("ZIP 또는 7Z 파일을 선택해 주세요.");
                     if(!File.Exists(path) || !(Archive.Known(path) || (action.Id=="open" && Archive.ImageArchive(path))))
                         throw new IOException("지원되는 압축 파일을 선택해 주세요.");
                     if(!await OpenArchive(path))return;
                     switch(action.Id) {
                         case "open":return;
+                        case "attach":AttachCover();return;
                         case "extract":Extract(false,false);return;
                         case "test":Extract(false,true);return;
                     }
@@ -302,6 +314,9 @@ namespace Moa {
                 if(paths.Count!=1)return;
                 switch(action.Id) {
                     case "compose":return;
+                    case "cover":
+                        C<ComboBox>("Format").SelectedIndex=0;
+                        ChooseCover();return;
                     case "password":
                         requirePassword=true;
                         Text("Heading").Text="비밀번호 압축";

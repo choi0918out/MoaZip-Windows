@@ -36,25 +36,28 @@ namespace Moa {
         static bool ZipStart(Stream file,long offset) {
             return Signature(file,offset,80,75,3,4) || Signature(file,offset,80,75,5,6);
         }
-        // A single image dropped on the home screen normally starts compression.
-        // Only route it to Open when a ZIP follows its actual image container.
+        static int PayloadFormat(Stream file,long offset) {
+            if(ZipStart(file,offset))return 1;
+            return Signature(file,offset,55,122,188,175,39,28)?7:0;
+        }
+        internal string CoverExtension {get{return format==7?".7z":".zip";}}
+        internal string CoverImage {get{return imageKind;}}
+        internal bool CanAttachCover {
+            get {
+                if(embedded!=null || (!UsesRust && format!=1 && format!=7) || Codec!=0 || Volumes.First(FileName))return false;
+                string ext=Path.GetExtension(FileName).ToLowerInvariant();
+                return ext==CoverExtension || (imageKind!=null && CoverSource.ImageKind(ext)==imageKind);
+            }
+        }
+        // Only route an image to Open when an archive follows the actual image container.
         internal static bool ImageArchive(string path) {
             string expected=CoverSource.ImageKind(Path.GetExtension(path).ToLowerInvariant());
             if(expected==null)return false;
             try {
                 using(var file=File.OpenRead(path)) {
-                    if(file.Length<22)return false;
-                    // Ordinary photos usually have no ZIP end record. Avoid scanning their pixels.
-                    byte[] tail=new byte[Math.Min(file.Length,65557)];
-                    file.Position=file.Length-tail.Length;
-                    if(file.Read(tail,0,tail.Length)!=tail.Length)return false;
-                    for(int i=tail.Length-22;i>=0;i--) {
-                        if(tail[i]!=80 || tail[i+1]!=75 || tail[i+2]!=5 || tail[i+3]!=6 ||
-                            i+22+BitConverter.ToUInt16(tail,i+20)!=tail.Length)continue;
-                        string kind;
-                        long end=ImageEnd(file,CancellationToken.None,out kind);
-                        return end>0 && expected==kind && ZipStart(file,end);
-                    }
+                    string kind;
+                    long end=ImageEnd(file,CancellationToken.None,out kind);
+                    return end>0 && expected==kind && PayloadFormat(file,end)!=0;
                 }
             } catch(IOException){} catch(UnauthorizedAccessException){}
             return false;
@@ -140,21 +143,101 @@ namespace Moa {
         internal static void CreateWithImage(IEnumerable<string> paths,string dest,int level,Job job,string image,Action<int> phase=null) {
             CreateCovered(paths,dest,level,job,new CoverSource(image),phase);
         }
-        internal static void CreateCovered(IEnumerable<string> paths,string dest,int level,Job job,CoverSource image,Action<int> phase) {
-            job.Token.ThrowIfCancellationRequested();
+        static string CoverTarget(string dest,CoverSource image,string extension) {
             dest=Path.GetFullPath(dest);
             Validate(Path.GetFileName(dest));
             var suffix=Path.GetExtension(dest).ToLowerInvariant();
-            if(suffix!=".zip" && suffix!=image.Extension)throw new IOException("확장자는 .zip 또는 "+image.Extension+"로 지정해 주세요.");
-            if(level!=0 && level!=1 && level!=5 && level!=9)throw new IOException("압축 수준을 확인해 주세요.");
+            if(suffix!=extension && suffix!=image.Extension)throw new IOException("확장자는 "+extension+" 또는 "+image.Extension+"로 지정해 주세요.");
             string parent=Path.GetDirectoryName(dest);
             if(!Directory.Exists(parent))throw new DirectoryNotFoundException("저장할 폴더를 확인해 주세요.");
             CheckParents(parent);
             if(File.Exists(dest) || Directory.Exists(dest))throw new IOException("기존 파일을 덮어쓸 수 없습니다. 새 이름을 선택해 주세요.");
             CheckParents(Path.GetDirectoryName(image.PathName));
             NoLink(image.PathName);
+            return dest;
+        }
+        static long CheckCover(CoverSource image,FileStream source,Job job) {
+            image.Check(source);
+            string kind;
+            if(source.Length>256L*1024*1024)throw new IOException("256 MB 이하의 이미지를 선택해 주세요.");
+            long prefix=ImageEnd(source,job.Token,out kind);
+            if(prefix==0 || kind!=image.Kind)throw new InvalidDataException("이미지가 손상되었거나 확장자와 실제 형식이 다릅니다.");
+            if(prefix!=source.Length)throw new InvalidDataException("이미지 뒤에 압축 파일이나 다른 데이터가 있습니다. 원본 이미지를 선택해 주세요.");
+            RustZip.CheckImage(image.PathName,job);
+            return prefix;
+        }
+        // The native handler must agree with the exact image boundary and physical payload length.
+        // This verifies metadata only. No entry is decrypted or recompressed.
+        RepackLayout CoverLayout(Archive reader,FileStream file,Job job) {
+            RepackLayout layout=null;
+            reader.WithReader(job,r=>{
+                layout=reader.ReadRepackLayout(r,file,true);
+                CheckRepackSource(r,job,true);
+            });
+            return layout;
+        }
+        internal void AttachCover(string dest,CoverSource image,Job job,Action<int> phase=null) {
+            job.Token.ThrowIfCancellationRequested();
+            if(!CanAttachCover)throw new IOException("분할되지 않은 ZIP 또는 7Z 파일을 선택해 주세요.");
+            dest=CoverTarget(dest,image,CoverExtension);
+            string parent=Path.GetDirectoryName(dest);
+            string output=Path.Combine(parent,".moa-"+Guid.NewGuid().ToString("N")+CoverExtension);
+            CheckParents(Path.GetDirectoryName(FileName));NoLink(FileName);
+            bool created=false;
+            Action<int> step=n=>{
+                if(phase!=null)phase(n);
+                job.Token.ThrowIfCancellationRequested();
+            };
+            using(var guard=File.OpenRead(FileName))
+            using(var picture=File.OpenRead(image.PathName))try {
+                if(!sourceIdentity.Same(guard.SafeFileHandle))throw new IOException("압축 파일이 변경되었습니다. 다시 열어 주세요.");
+                long prefix=CheckCover(image,picture,job);
+                var layout=CoverLayout(RepackReader(),guard,job);
+                if(layout.Image!=imageKind || layout.Prefix!=imageStart)throw new InvalidDataException(SpecialLimit);
+                if(layout.Image!=null)StageImage(guard,layout,output,job,true);
+                long size=guard.Length-layout.Prefix;
+                string zone=ReadZone(FileName);
+                if(zone!="4")zone=ReadZone(image.PathName)??zone;
+                step(1);
+                if(job.Meter!=null) {
+                    job.Meter.Describe("이미지 붙이기",true);
+                    job.Meter.Begin(Storage.Route(new[]{FileName,image.PathName},output),0,2,"복사 및 확인",job.Settings.Mode);
+                }
+                using(var combined=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                    created=true;
+                    CopyBytes(picture,combined,prefix,job.Token);
+                    CopyBytes(guard,combined,size,job.Token,layout.Prefix,n=>job.Record(n,2*size,"압축 파일 복사 중",0));
+                    combined.Flush(true);
+                }
+                step(2);
+                NoLink(output);
+                if(zone!=null)Mark(output,zone);
+                using(var locked=File.OpenRead(output)) {
+                    if(locked.Length!=prefix+size)throw new InvalidDataException("결과 파일의 크기가 다릅니다.");
+                    VerifyImage(picture,locked,prefix,job.Token);
+                    guard.Position=layout.Prefix;
+                    VerifyBytes(guard,locked,size,job.Token,"압축 데이터가 원본과 다릅니다.",
+                        n=>job.Record(size+n,2*size,"원본과 비교 중",1));
+                    var after=CoverLayout(new Archive(output){Names=Names},locked,job);
+                    if(after.Image!=image.Kind || after.Prefix!=prefix)throw new InvalidDataException(SpecialLimit);
+                    step(3);
+                    image.Check(picture);
+                    if(!sourceIdentity.Same(guard.SafeFileHandle))throw new IOException("압축 파일이 변경되었습니다.");
+                    CheckParents(parent);
+                }
+                job.Token.ThrowIfCancellationRequested();
+                File.Move(output,dest);
+                created=false;
+            } finally {if(created)File.Delete(output);}
+        }
+        internal static void CreateCovered(IEnumerable<string> paths,string dest,int level,Job job,CoverSource image,Action<int> phase,bool seven=false) {
+            job.Token.ThrowIfCancellationRequested();
+            string extension=seven?".7z":".zip";
+            dest=CoverTarget(dest,image,extension);
+            if(level!=0 && level!=1 && level!=5 && level!=9)throw new IOException("압축 수준을 확인해 주세요.");
+            string parent=Path.GetDirectoryName(dest);
             string id=Path.Combine(parent,".moa-"+Guid.NewGuid().ToString("N"));
-            string zip=id+"-data.zip",output=id+".zip";
+            string zip=id+"-data"+extension,output=id+extension;
             bool packed=false,created=false;
             Action<int> step=n=>{
                 job.Token.ThrowIfCancellationRequested();
@@ -162,13 +245,7 @@ namespace Moa {
                 job.Token.ThrowIfCancellationRequested();
             };
             using(var source=File.OpenRead(image.PathName))try {
-                image.Check(source);
-                string kind;
-                if(source.Length>256L*1024*1024)throw new IOException("256 MB 이하의 이미지를 선택해 주세요.");
-                long prefix=ImageEnd(source,job.Token,out kind);
-                if(prefix==0 || kind!=image.Kind)throw new InvalidDataException("이미지가 손상되었거나 확장자와 실제 형식이 다릅니다.");
-                if(prefix!=source.Length)throw new InvalidDataException("이미지 뒤에 ZIP이나 다른 데이터가 있습니다. 원본 이미지를 선택해 주세요.");
-                RustZip.CheckImage(image.PathName,job);
+                long prefix=CheckCover(image,source,job);
                 string zone=ReadZone(image.PathName);
                 Dictionary<string,Entry> tree=null;
                 Dictionary<string,byte[]> hashes=null;

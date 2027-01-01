@@ -46,6 +46,7 @@ namespace Moa {
                 if(editingLimit!=null)return editingLimit;
                 var ext=Path.GetExtension(FileName).ToLowerInvariant();
                 if(embedded!=null)return editingLimit="내부 압축 파일은 밖으로 꺼내서 편집하세요.";
+                if(format==7 && imageKind!=null)return editingLimit="이미지가 붙은 7Z는 편집할 수 없습니다.";
                 if(ext!=".zip" && ext!=".7z" && !(format==1 && imageKind!=null && CoverSource.ImageKind(ext)==imageKind))
                     return editingLimit="ZIP과 7Z 파일만 편집할 수 있습니다.";
                 if(protectedHeader || Items.Any(x=>x.Encrypted))return editingLimit="암호화된 압축 파일은 읽기 전용입니다.";
@@ -124,7 +125,7 @@ namespace Moa {
             return plan;
         }
         // Decode only the bounded prefix, then use the same copy as the start of the output.
-        static void StageImage(FileStream guard,RepackLayout layout,string temp,Job job) {
+        static void StageImage(FileStream guard,RepackLayout layout,string temp,Job job,bool validateOnly=false) {
             if(layout.Prefix>256L*1024*1024)throw new IOException("256 MB 이하의 이미지만 편집할 수 있습니다.");
             string picture=temp+"."+layout.Image;
             bool created=false;
@@ -135,6 +136,7 @@ namespace Moa {
                 }
                 NoLink(picture);
                 RustZip.CheckImage(picture,job);
+                if(validateOnly)return;
                 File.Move(picture,temp);
                 created=false;
             } finally {if(created)File.Delete(picture);}

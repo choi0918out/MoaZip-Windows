@@ -530,7 +530,7 @@
        <Button Name="Folder" Margin="8,0"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8B7;"/><TextBlock Text="폴더 추가"/></StackPanel></Button>
        <Button Name="Remove" Content="목록에서 빼기" IsEnabled="False" ToolTip="Delete"/>
        <Button Name="UseSaved" Content="저장한 비밀번호 사용" Margin="8,0,0,0"/>
-       <Button Name="PickCover" Content="이미지 붙이기…" Margin="8,0,0,0" ToolTip="ZIP 앞에 JPG, JPEG, PNG 또는 WebP 이미지 하나를 붙입니다."/>
+       <Button Name="PickCover" Content="이미지 붙이기…" Margin="8,0,0,0" ToolTip="ZIP·7Z 앞에 JPG, JPEG, PNG 또는 WebP 이미지 하나를 붙입니다. 분할 압축은 해제됩니다."/>
       </StackPanel>
      </Grid>
      <DockPanel Name="BrowserBody" Grid.Row="2">
@@ -550,7 +550,7 @@
         </Border>
         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,0,4,0">
          <DockPanel>
-          <Button DockPanel.Dock="Right" Name="RemoveCover" Content="해제" Padding="10,0" Height="26" FontSize="13" Margin="8,0,0,0" ToolTip="이미지를 빼고 일반 ZIP으로 저장합니다."/>
+          <Button DockPanel.Dock="Right" Name="RemoveCover" Content="해제" Padding="10,0" Height="26" FontSize="13" Margin="8,0,0,0" ToolTip="이미지를 빼고 일반 압축 파일로 저장합니다."/>
           <TextBlock Name="CoverFile" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
          </DockPanel>
          <DockPanel Margin="0,4,0,5">
@@ -561,7 +561,7 @@
           </UniformGrid>
          </DockPanel>
          <TextBlock Name="CoverHint" FontSize="13" TextWrapping="Wrap"/>
-         <TextBlock Name="CoverWarning" Text="이미지는 암호화되지 않습니다. 편집·크기 변경 시 ZIP이 사라질 수 있습니다." TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
+         <TextBlock Name="CoverWarning" Text="이미지는 암호화되지 않습니다. 편집 시 압축 데이터가 사라질 수 있습니다." TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
         </StackPanel>
        </Grid>
       </Border>

@@ -200,7 +200,7 @@ namespace Moa {
     }
     internal enum ExtractMode { Folder, Smart, Here }
     public partial class Archive {
-        public const string Filter="압축 파일|*.zip;*.zst;*.zstd;*.tzst;*.lz4;*.7z;*.7z.001;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz;*.cab;*.iso;*.jar;*.zipx;*.apk;*.epub|ZIP이 붙은 이미지|*.jpg;*.jpeg;*.png;*.webp|모든 파일|*.*";
+        public const string Filter="압축 파일|*.zip;*.zst;*.zstd;*.tzst;*.lz4;*.7z;*.7z.001;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz;*.cab;*.iso;*.jar;*.zipx;*.apk;*.epub|ZIP·7Z가 붙은 이미지|*.jpg;*.jpeg;*.png;*.webp|모든 파일|*.*";
         // FileName always identifies the physical source, including for zone and overwrite protection.
         public string FileName {get;private set;}
         byte[] embedded;
@@ -334,21 +334,21 @@ namespace Moa {
                     volumes=set.Stamps;
                 }
                 Length=f.Length; stamp=File.GetLastWriteTimeUtc(FileName);
-                foreach(int code in format==0?Codes(DisplayPath):new[]{format}) {
+                imageStart=0;imageKind=null;
+                int payload=0;
+                int[] candidates=format==0?Codes(DisplayPath):new[]{format};
+                if(f is FileStream && (candidates[0]==1 || candidates[0]==7)) {
+                    string kind;
+                    long end=ImageEnd(f,job.Token,out kind);
+                    if(end>0)payload=PayloadFormat(f,end);
+                    if(payload!=0){imageStart=end;imageKind=kind;}
+                }
+                foreach(int code in candidates) {
+                    if(payload!=0 && code!=payload)continue;
                     var r=Native.New<IReader>(code);
                     try {
                         if(code==1 && Names!=null && Names.Effective!=0) {
                             ((IOptions)r).Set(new[]{"cp"},new[]{Prop.Number(Names.Effective)},1);
-                        }
-                        imageStart=0;
-                        imageKind=null;
-                        if(code==1 && f is FileStream) {
-                            string kind;
-                            long end=ImageEnd(f,job.Token,out kind);
-                            if(end>0 && ZipStart(f,end)) {
-                                imageStart=end;
-                                imageKind=kind;
-                            }
                         }
                         input.Start=imageStart;
                         f.Position=imageStart;
@@ -386,7 +386,8 @@ namespace Moa {
                     a.sourceIdentity=FileIdentity.Read(guard.SafeFileHandle);
                     a.stamp=File.GetLastWriteTimeUtc(a.FileName);
                     a.Length=guard.Length;
-                    if(RustZip.List(a.FileName,a.Items,job,a.Names,a.Codec)) {
+                    // An image-prefixed ZIP needs the native reader's verified image boundary.
+                    if((a.Codec!=0 || guard.ReadByte()=='P') && RustZip.List(a.FileName,a.Items,job,a.Names,a.Codec)) {
                         a.UsesRust=true;
                         return a;
                     }

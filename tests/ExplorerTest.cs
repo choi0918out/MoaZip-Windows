@@ -280,6 +280,49 @@ class ExplorerTest {
         Check(refused && links.Installed==null,"Foreign handler");
         Console.WriteLine("18 types, multi-size icons, relocation, unregistration and preservation PASS");
     }
+    static void CheckCoverMenu(RegistryKey key) {
+        string exe=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"모아집 테스트.exe");
+        var menu=new ExplorerMenu(key,exe);
+        var options=menu.Read();
+        Check(!options.Enabled && options.Selected.Contains("cover") && options.Selected.Contains("attach"),"Default cover menu");
+        options.Enabled=true;
+        options.Selected.IntersectWith(new[]{"compose","zip","7z","open"});
+        menu.Apply(options);
+        var old=menu.Read();
+        Check(old.Selected.SetEquals(options.Selected) && old.ShowNames,"Keep previous selection");
+        old.Selected.Add("cover");old.Selected.Add("attach");
+        foreach(MenuLayout layout in Enum.GetValues(typeof(MenuLayout))) {
+            old.Layout=layout;menu.Apply(old);
+            var saved=menu.Read();
+            Check(saved.Selected.SetEquals(old.Selected) && saved.Layout==layout,"Save cover layout");
+            bool group=layout==MenuLayout.Group;
+            foreach(string kind in new[]{"*","Directory"})foreach(bool attach in new[]{false,true}) {
+                string prefix=@"Software\Classes\"+kind+@"\shell\MoaZip.";
+                string verb=group?(attach?"99.covermenu":"99.pack"):(attach?"18.attach":"17.cover");
+                using(var parent=key.OpenSubKey(prefix+verb)) {
+                    if(attach && kind=="Directory"){Check(parent==null,"No folder attachment");continue;}
+                    Check(parent!=null,"Missing verb "+verb);
+                    string expected=kind=="Directory"?null:attach?ExplorerMenu.CoverQuery:"NOT ("+ExplorerMenu.ArchiveQuery+")";
+                    Check((string)parent.GetValue("AppliesTo")==expected,"Filter "+verb);
+                    using(var action=group?parent.OpenSubKey(attach?@"shell\02.attach":@"shell\04.cover"):key.OpenSubKey(prefix+verb)) {
+                        Check((string)action.GetValue("MUIVerb")== (attach?"이미지 붙이기…":"이미지 붙여 압축하기…") &&
+                            (string)action.GetValue("MultiSelectModel")=="Single" && action.GetValue("ExplorerCommandHandler")==null,"Static verb");
+                        using(var cmd=action.OpenSubKey("command"))
+                            Check((string)cmd.GetValue("")=="\""+exe+"\" --explorer "+(attach?"attach":"cover")+" \"%1\"","Quoted cover command");
+                    }
+                }
+            }
+            if(group)using(var other=key.OpenSubKey(@"Software\Classes\*\shell\MoaZip.99.unpack"))
+                Check(((string)other.GetValue("AppliesTo")).EndsWith("AND NOT ("+ExplorerMenu.CoverQuery+")") &&
+                    other.OpenSubKey(@"shell\02.attach")==null,"Other archives");
+            menu.Apply(options);
+            Check(menu.Read().Selected.SetEquals(options.Selected),"Restore selected actions");
+        }
+        old.Enabled=false;menu.Apply(old);
+        using(var ext=key.OpenSubKey(@"Software\Classes\.zip"))
+            Check(!menu.Read().Enabled && (string)ext.GetValue("")=="Other.Handler","Disable and preserve defaults");
+        Console.WriteLine("이미지 붙여 압축하기·기존 ZIP/7Z 이미지 붙이기 등록, 세 레이아웃, 이전 선택 및 기본 앱 보존 통과");
+    }
     [STAThread] static int Main(string[] args) {
         Guid idForTest=Guid.NewGuid();
         string tmp="MoaZipTest-"+idForTest.ToString("N");
@@ -291,6 +334,7 @@ class ExplorerTest {
                 created=useTempKey;
                 CheckNavigation();
                 CheckAssociations(key,root);
+                CheckCoverMenu(key);
                 if(args.Contains("--associations"))return 0;
                 string exe=Path.Combine(root,"프로그램 폴더","MoaZip.exe");
                 Directory.CreateDirectory(Path.GetDirectoryName(exe));
@@ -312,7 +356,8 @@ class ExplorerTest {
                             var labels=Read(f==root?dirs:files,f);
                             foreach(var a in ExplorerAction.All) {
                                 string prefix=layout==MenuLayout.Group?"모아집/":layout==MenuLayout.Primary && !a.Primary?"모아집 더 보기/":"";
-                                Check(labels.Contains(prefix+a.Title)==(!a.Multiple && a.ArchiveOnly==(f==zip || f==split)),"Unexpected menu: "+a.Id);
+                                Check(labels.Contains(prefix+a.Title)==(!a.Multiple && a.ArchiveOnly==(f==zip || f==split) &&
+                                    (a.Id!="attach" || f==zip)),"Unexpected menu: "+a.Id);
                             }
                         }
                     }

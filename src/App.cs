@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.15.2.0")]
+[assembly: AssemblyVersion("2.15.3.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -38,6 +38,7 @@ namespace Moa {
         void Visible(string name,bool visible) {C<UIElement>(name).Visibility=visible?Visibility.Visible:Visibility.Collapsed;}
 #if UPDATE_HTTP_TEST
         internal Action<string> TestError {get;set;}
+        internal Func<string> TestCoverPicker {get;set;}
 #endif
         void Error(string msg) {
 #if UPDATE_HTTP_TEST
@@ -215,10 +216,17 @@ namespace Moa {
             var d=new OpenFileDialog{Title="압축할 파일 추가",Multiselect=true,Filter="모든 파일|*.*"};
             if(d.ShowDialog(Window)==true) Add(d.FileNames);
         }
+        string PickCoverFile() {
+#if UPDATE_HTTP_TEST
+            if(TestCoverPicker!=null)return TestCoverPicker();
+#endif
+            var d=new OpenFileDialog{Title="압축 파일 앞에 붙일 이미지",Filter="이미지 (JPG, JPEG, PNG, WebP)|*.jpg;*.jpeg;*.png;*.webp"};
+            return d.ShowDialog(Window)==true?d.FileName:null;
+        }
         void ChooseCover() {
-            var d=new OpenFileDialog{Title="ZIP 앞에 붙일 이미지",Filter="이미지 (JPG, JPEG, PNG, WebP)|*.jpg;*.jpeg;*.png;*.webp"};
-            if(d.ShowDialog(Window)!=true)return;
-            try {SetCover(new CoverSource(d.FileName));}
+            string file=PickCoverFile();
+            if(file==null)return;
+            try {SetCover(new CoverSource(file));}
             catch(Exception error){Error(error.Message);}
         }
         internal async void SetCover(CoverSource source) {
@@ -228,6 +236,9 @@ namespace Moa {
             preview.Source=null;
             status.Text="";status.ToolTip=null;
             cover=source;
+            var split=C<ComboBox>("Split");
+            if(cover!=null)split.SelectedIndex=0;
+            split.IsEnabled=cover==null && C<ComboBox>("Format").SelectedIndex==1;
             Visible("CoverPanel",cover!=null);
             Btn("PickCover").Content=cover==null?"이미지 붙이기…":"이미지 변경…";
             Text("CoverFile").Text=cover==null?"":Path.GetFileName(cover.PathName);
@@ -242,7 +253,7 @@ namespace Moa {
                     var job=new Job{Token=pending.Token};
                     var image=await Task.Run(()=>RustZip.PreviewImage(source,job),job.Token);
                     if(pending.IsCancellationRequested)return;
-                    preview.Source=BitmapSource.Create(image.Width,image.Height,96,96,PixelFormats.Bgra32,null,image.Pixels,image.Width*4);
+                    preview.Source=CoverBitmap(image);
                     status.Text="";
                 } catch(Exception error) {
                     if(pending.IsCancellationRequested)return;
@@ -253,10 +264,15 @@ namespace Moa {
                 }
             }
         }
+        internal static BitmapSource CoverBitmap(RustZip.Thumbnail image) {
+            return BitmapSource.Create(image.Width,image.Height,96,96,PixelFormats.Bgra32,null,image.Pixels,image.Width*4);
+        }
         void CoverHint() {
+            string ext=C<ComboBox>("Format").SelectedIndex==1?".7z":".zip";
+            C<RadioButton>("ZipExt").Content="압축 파일 ("+ext+")";
             Text("CoverHint").Text=C<RadioButton>("PictureExt").IsChecked==true?
-                "압축을 풀려면 .zip으로 바꾸세요. 일부 앱에서는 열리지 않을 수 있습니다.":
-                "이미지와 ZIP을 함께 저장합니다. 일부 앱에서는 열리지 않을 수 있습니다.";
+                "다른 압축 앱에서는 확장자를 "+ext+"로 바꿔야 할 수 있습니다.":
+                "이미지와 "+ext.Substring(1).ToUpperInvariant()+"을 함께 저장합니다. 일부 앱에서는 열리지 않을 수 있습니다.";
         }
         internal void Switch(int next) {
             SetCover(null);
@@ -310,14 +326,15 @@ namespace Moa {
         void Options() {
             int type=C<ComboBox>("Format").SelectedIndex;
             bool stream=type>=3;
-            Visible("PickCover",mode==2 && type==0);
-            if(type!=0 && cover!=null)SetCover(null);
+            Visible("PickCover",mode==2 && type<2);
+            if(type>=2 && cover!=null)SetCover(null);
+            if(cover!=null)CoverHint();
             C<ComboBox>("Level").IsEnabled=type!=2;
             ((ComboBoxItem)C<ComboBox>("Level").Items[0]).IsEnabled=!stream;
             foreach(string name in new[]{"SplitPanel","PassPanel","ConfirmPanel","UseSaved"})Visible(name,!stream);
             Visible("StreamPanel",stream);
             Btn("UseSaved").IsEnabled=type<2;
-            C<ComboBox>("Split").IsEnabled=type==1;
+            C<ComboBox>("Split").IsEnabled=type==1 && cover==null;
             if(type!=1) C<ComboBox>("Split").SelectedIndex=0;
             foreach(string name in new[]{"Pass","Confirm"}) {
                 var field=C<PasswordBox>(name); field.IsEnabled=type<2;
@@ -330,7 +347,7 @@ namespace Moa {
         }
         internal string Suffix() {
             int type=C<ComboBox>("Format").SelectedIndex;
-            if(type==0 && cover!=null && C<RadioButton>("PictureExt").IsChecked==true)return cover.Extension.Substring(1);
+            if(type<2 && cover!=null && C<RadioButton>("PictureExt").IsChecked==true)return cover.Extension.Substring(1);
             if(type<3)return new[]{"zip","7z","tar"}[type];
             return (SingleStream && C<CheckBox>("Bundle").IsChecked!=true?"":"tar.")+(type==3?"zst":"lz4");
         }
@@ -618,12 +635,12 @@ namespace Moa {
             if(File.Exists(d.FileName)){Error("같은 이름의 파일이 있습니다. 다른 이름을 선택해 주세요.");return;}
             var picture=cover;
             string target=d.FileName;
-            var stages=new[]{"ZIP 압축 중","이미지 붙이는 중","이미지와 ZIP 검사 중","저장 중"};
+            var stages=new[]{type==1?"7Z 압축 중":"ZIP 압축 중","이미지 붙이는 중","이미지와 압축 파일 검사 중","저장 중"};
             bool done=await Run(picture==null?"압축하는 중":"이미지와 원본 확인 중",j=>{
                 if(picture==null)Archive.Create(src,target,level,j,split);
                 else Archive.CreateCovered(src,target,level,j,picture,n=>Window.Dispatcher.Invoke(new Action(()=>{
                     if(!j.Token.IsCancellationRequested)Text("Pending").Text=stages[n-1];
-                })));
+                })),type==1);
             },pass,p=>{});
             if(!done)return;
             await Browse(target+(split>0?".001":""),pass,true);

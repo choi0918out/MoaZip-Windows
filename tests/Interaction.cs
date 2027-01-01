@@ -611,6 +611,76 @@ class Interaction {
         }
         Console.WriteLine("Startup direct, Explorer open, legacy compose, plain file, ZIP-named folder, encrypted header and home PASS");
     }
+    static void ExplorerCover(string root) {
+        string home=Directory.CreateDirectory(Path.Combine(root,"표지 시작")).FullName;
+        string file=Path.Combine(home,"압축할 문서.txt"),image=Path.Combine(home,"표지.png");
+        string folder=Directory.CreateDirectory(Path.Combine(home,"폴더.zip")).FullName;
+        string prefs=Path.Combine(home,"operations.txt");
+        File.WriteAllText(file,"test");File.WriteAllBytes(image,RepackSample.Image("PNG"));
+        new OperationDefaults{Format=1}.Save(prefs);
+        foreach(string path in new[]{file,folder}) {
+            var app=new App(new Vault(home),Path.Combine(home,"performance.txt"),new[]{"--explorer","cover",path});
+            var win=app.Window;
+            var list=(DataGrid)win.FindName("List");
+            int picks=0;
+            bool prepared=false;
+            app.TestCoverPicker=()=>{
+                picks++;
+                prepared=list.Items.Count==1 && ((Entry)list.Items[0]).Source==path && app.Suffix()=="zip";
+                return path==file?null:image;
+            };
+            try {
+                win.ShowInTaskbar=false;win.ShowActivated=false;win.WindowState=WindowState.Minimized;win.Show();
+                Wait(()=>picks>0);
+                if(path==folder)Wait(()=>((Image)win.FindName("CoverPreview")).Source!=null);
+                if(!prepared || picks!=1 || list.Items.Count!=1 || OperationDefaults.Load(prefs).Format!=1 ||
+                    ((Border)win.FindName("CoverPanel")).Visibility!=(path==folder?Visibility.Visible:Visibility.Collapsed) ||
+                    File.Exists(Path.ChangeExtension(file,"zip")) || File.Exists(folder+".zip"))throw new Exception("이미지 선택 또는 취소");
+                if(path==folder) {
+                    ((RadioButton)win.FindName("PictureExt")).IsChecked=true;
+                    if(app.Suffix()!="png")throw new Exception("이미지 확장자");
+                }
+            } finally {win.Close();}
+        }
+        string archive=Path.Combine(home,"문서.7z"),target=Path.Combine(home,"문서 (이미지).png");
+        Archive.Create(new[]{file},archive,1,new Job());
+        var ui=new App(new Vault(home),Path.Combine(home,"performance.txt"),new[]{"--explorer","attach",archive});
+        var w=ui.Window;
+        int calls=0,dialogs=0;
+        ui.TestCoverPicker=()=>{calls++;return image;};
+        ui.TestError=message=>{throw new Exception(message);};
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
+        timer.Tick+=delegate {
+            var dialog=w.OwnedWindows.OfType<Window>().SingleOrDefault(d=>d.IsVisible);
+            if(dialog==null)return;
+            timer.Stop();
+            var body=(StackPanel)((ScrollViewer)dialog.Content).Content;
+            var panel=(DockPanel)body.Children.OfType<Border>().Single().Child;
+            var settings=panel.Children.OfType<StackPanel>().Single();
+            var options=settings.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>().Single();
+            if(panel.Children.OfType<Image>().Single().Source==null || !((RadioButton)options.Children[0]).Content.ToString().Contains(".7z"))
+                throw new Exception("7Z 미리보기");
+            if(++dialogs==1) {
+                ((RadioButton)options.Children[1]).IsChecked=true;
+                Picture(body,"cover2153-attach");
+                Click(body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Last());
+            } else {
+                if(!body.Children.OfType<TextBlock>().Any(t=>t.Text.Contains("교체")))throw new Exception("교체 안내");
+                dialog.DialogResult=false;
+            }
+        };
+        try {
+            timer.Start();
+            w.ShowInTaskbar=false;w.ShowActivated=false;w.Show();
+            Wait(()=>File.Exists(target) && ((TextBlock)w.FindName("Heading")).Text==Path.GetFileName(target) &&
+                ((Border)w.FindName("Shade")).Visibility==Visibility.Collapsed);
+            timer.Start();ui.AttachCover();
+            Wait(()=>dialogs==2);
+            if(calls!=2 || !File.ReadAllBytes(image).Concat(File.ReadAllBytes(archive)).SequenceEqual(File.ReadAllBytes(target)))
+                throw new Exception("7Z 바이트 보존");
+        } finally {timer.Stop();w.Close();}
+        Console.WriteLine("탐색기 이미지 선택 1회, 취소·목록·기본값 보존, 미리보기, 기존 7Z 저장·교체 안내 통과");
+    }
     [STAThread] static int Main(string[] args){
         string temp=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","hive-"+Guid.NewGuid().ToString("N"))).FullName;
         try {
@@ -626,6 +696,7 @@ class Interaction {
             PreferencesTest(app,root);
             CheckOpen(app,root);
             StartupOpen(root);
+            ExplorerCover(root);
             EditInteraction(app,root);
             RepackInteraction(app,root);
             LaunchInteraction(app,root);
@@ -639,6 +710,10 @@ class Interaction {
                 var names=options.Children.OfType<CheckBox>().Single();
                 names.IsChecked=true;
                 var actions=(Grid)((ScrollViewer)options.Children.OfType<Border>().Single().Child).Content;
+                var covers=actions.Children.OfType<StackPanel>().SelectMany(c=>c.Children.OfType<CheckBox>())
+                    .Where(c=>(string)c.Tag=="cover" || (string)c.Tag=="attach").ToArray();
+                if(covers.Length!=2 || covers.Any(c=>c.IsChecked!=true || c.FontWeight!=FontWeights.SemiBold))
+                    throw new Exception("이미지 주요 메뉴");
                 foreach(var box in actions.Children.OfType<StackPanel>().SelectMany(c=>c.Children.OfType<CheckBox>()))
                     if(((string)box.Tag).StartsWith("each"))box.IsChecked=true;
                 Picture(b,"explorer29");

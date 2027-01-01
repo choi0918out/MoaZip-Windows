@@ -41,7 +41,7 @@ namespace Moa {
                 column.Children.Add(new TextBlock{Text=i==0?"일반 파일 · 폴더":"압축 파일",FontWeight=FontWeights.Bold,
                     Foreground=p.Tone("AccentText"),Margin=new Thickness(0,0,0,6)});
                 foreach(var a in ExplorerAction.All.Where(a=>a.ArchiveOnly==(i==1))) {
-                    var box=new CheckBox{Content=a.Title,IsChecked=options.Selected.Contains(a.Id),
+                    var box=new CheckBox{Content=a.Id=="attach"?a.Title+" (ZIP·7Z)":a.Title,IsChecked=options.Selected.Contains(a.Id),
                         VerticalContentAlignment=VerticalAlignment.Center,Height=29,Tag=a.Id};
                     controls.Add(a.Id,box);
                     column.Children.Add(box);
@@ -51,6 +51,8 @@ namespace Moa {
             controls["each7z"].ToolTip="파일이나 폴더를 여러 개 선택하면 항목마다 7Z 파일을 만듭니다.";
             controls["eachfolder"].ToolTip="압축 파일마다 새 폴더를 만들고, 이름이 겹치면 번호를 붙입니다.";
             controls["smart"].ToolTip="맨 위에 항목이 여러 개일 때만 새 폴더를 만듭니다.";
+            controls["cover"].ToolTip="파일이나 폴더 하나에 붙일 이미지를 고릅니다. 압축 형식은 ZIP 또는 7Z를 선택할 수 있습니다.";
+            controls["attach"].ToolTip="기존 ZIP·7Z를 다시 압축하지 않고 이미지를 붙여 새 파일로 저장합니다.";
             controls["here"].ToolTip="현재 위치에 풉니다. 이름이 겹치면 번호를 붙입니다.";
             Action refresh=delegate {
                 panel.IsEnabled=enabled.IsChecked==true;

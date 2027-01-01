@@ -43,6 +43,12 @@ namespace Moa {
                     menu.Items.Add(new Separator());
                 }
                 add("다시 압축…","Repack");
+                if(archive!=null && archive.CanAttachCover && previewItem==null) {
+                    var attach=new MenuItem{Style=(Style)Window.Resources["EncodingEntry"],
+                        Header=new TextBlock{Text="이미지 붙이기…",MinWidth=146,Margin=new Thickness(0,7,16,7)}};
+                    attach.Click+=delegate{AttachCover();};
+                    menu.Items.Add(attach);
+                }
                 menu.Items.Add(new Separator());
                 add("파일 추가…","EditAdd");add("폴더 추가…","EditFolder");
                 add("선택 삭제       Delete","EditDelete");

@@ -20,6 +20,7 @@ namespace Moa {
             get {
                 if(embedded!=null)return "내부 압축 파일은 먼저 밖으로 꺼낸 뒤 다시 열어 주세요.";
                 if(Volumes.First(FileName))return SpecialLimit;
+                if(format==7 && imageKind!=null)return "이미지가 붙은 7Z는 다시 압축할 수 없습니다.";
                 if(!new[]{".zip",".7z",".rar",".tar"}.Contains(Path.GetExtension(FileName).ToLowerInvariant()))
                     return "다시 압축은 일반 ZIP, 7Z, RAR, TAR 파일에서 사용할 수 있습니다.";
                 if(protectedHeader || Items.Any(x=>x.Encrypted))return SecretLimit;
@@ -50,15 +51,21 @@ namespace Moa {
             return true;
         }
         // The ZIP handler defines the base and physical extent. Never search image bytes for "PK".
-        RepackLayout ReadRepackLayout(IReader r,Stream file) {
-            if(protectedHeader)throw new IOException(SecretLimit);
+        RepackLayout ReadRepackLayout(IReader r,Stream file,bool coverOnly=false) {
+            if(protectedHeader && !coverOnly)throw new IOException(SecretLimit);
             long offset=checked(imageStart+((long?)ArchiveField(r,36)??0));
-            long size=(long?)ArchiveField(r,44)??(format==1?-1:Length);
+            long size=(long?)ArchiveField(r,44)??(format==1 || coverOnly?-1:Length);
             if((bool?)ArchiveField(r,35)==true || ((long?)ArchiveField(r,39)??1)>1 ||
                 ((long?)ArchiveField(r,72)??0)!=0 || ((long?)ArchiveField(r,88)??0)!=0 ||
                 offset<0 || size<=0 || size>Length-offset)
                 throw new InvalidDataException(SpecialLimit);
             var layout=new RepackLayout{Prefix=offset,Tail=Length-offset-size};
+            if(coverOnly) {
+                if(layout.Tail!=0 || offset!=imageStart || PayloadFormat(file,offset)!=format)
+                    throw new InvalidDataException("분할 파일이나 앞뒤에 알 수 없는 데이터가 있는 압축 파일은 지원하지 않습니다.");
+                layout.Image=imageKind;
+                return layout;
+            }
             if(!layout.Extra)return layout;
             string extension=Path.GetExtension(FileName).ToLowerInvariant();
             if(format!=1 || (extension!=".zip" && (imageKind==null || CoverSource.ImageKind(extension)!=imageKind)) ||
@@ -83,44 +90,50 @@ namespace Moa {
             return layout;
         }
         // Inspect volume and special record flags even when the ZIP listing came from Rust.
-        void CheckRepackSource(IReader r,Job job) {
+        void CheckRepackSource(IReader r,Job job,bool preserveEncryption=false) {
             uint count;r.Count(out count);
             if(count!=Items.Count)throw new InvalidDataException(SpecialLimit);
             for(uint i=0;i<count;i++) {
                 job.Token.ThrowIfCancellationRequested();
                 Entry item=Items[(int)i],current=ReadEntry(r,i);
-                if(current.Encrypted)throw new IOException(SecretLimit);
+                if(current.Encrypted && !preserveEncryption)throw new IOException(SecretLimit);
                 long kind=((long?)Field(r,i,53)??0)&0xF000;
                 if((bool?)Field(r,i,16)==true || (bool?)Field(r,i,17)==true || (bool?)Field(r,i,21)==true ||
                     Field(r,i,95)!=null || (kind!=0 && kind!=(item.Folder?0x4000:0x8000)) ||
                     String.IsNullOrEmpty((string)Field(r,i,3)))throw new InvalidDataException(SpecialLimit);
-                if(item.Id!=i || item.Relative!=current.Relative || item.Folder!=current.Folder ||
+                if(item.Id!=i || item.Relative!=current.Relative || item.Folder!=current.Folder || item.Encrypted!=current.Encrypted ||
                     (item.Folder?item.Size>0 || current.Size>0:item.Size!=current.Size || item.Crc!=current.Crc) ||
                     (Names!=null && item.Packed!=current.Packed))
                     throw new InvalidDataException("원본의 항목 정보를 다시 확인할 수 없습니다.\n"+item.Relative);
             }
         }
-        static void CopyBytes(Stream input,Stream output,long length,CancellationToken token) {
+        static void CopyBytes(Stream input,Stream output,long length,CancellationToken token,long offset=0,Action<long> progress=null) {
             var buffer=new byte[131072];
-            input.Position=0;
+            input.Position=offset;
             while(length>0) {
                 token.ThrowIfCancellationRequested();
                 int n=input.Read(buffer,0,(int)Math.Min(length,buffer.Length));
                 if(n==0)throw new EndOfStreamException();
                 output.Write(buffer,0,n);
                 length-=n;
+                if(progress!=null)progress(input.Position-offset);
             }
         }
         static void VerifyImage(Stream original,Stream result,long length,CancellationToken token) {
             original.Position=result.Position=0;
+            VerifyBytes(original,result,length,token,"다시 붙인 이미지가 원본과 다릅니다.");
+        }
+        static void VerifyBytes(Stream original,Stream result,long length,CancellationToken token,string error,Action<long> progress=null) {
+            long start=original.Position;
             var a=new byte[131072];
             var b=new byte[a.Length];
             while(length>0) {
                 token.ThrowIfCancellationRequested();
                 int n=original.Read(a,0,(int)Math.Min(length,a.Length));
                 if(n==0 || result.Read(b,0,n)!=n)throw new EndOfStreamException();
-                for(int i=0;i<n;i++)if(a[i]!=b[i])throw new InvalidDataException("다시 붙인 이미지가 원본과 다릅니다.");
+                for(int i=0;i<n;i++)if(a[i]!=b[i])throw new InvalidDataException(error);
                 length-=n;
+                if(progress!=null)progress(original.Position-start);
             }
         }
         // Include directories implied by paths. A file cannot also serve as a parent.
@@ -194,10 +207,10 @@ namespace Moa {
             WithReader(job,r=>{
                 uint count;r.Count(out count);
                 if(count!=Items.Count)throw new InvalidDataException("새 압축 파일의 목록을 확인할 수 없습니다.");
-                if(format==1) {
-                    var layout=ReadRepackLayout(r,locked);
+                if(format==1 || prefix!=0) {
+                    var layout=ReadRepackLayout(r,locked,prefix!=0);
                     if(layout.Prefix!=prefix || layout.Tail!=0)
-                        throw new InvalidDataException("새 ZIP의 시작 위치 또는 크기가 다릅니다.");
+                        throw new InvalidDataException("새 압축 파일의 시작 위치 또는 크기가 다릅니다.");
                     if(!encrypted)CheckRepackSource(r,job);
                 }
                 StreamHashes(r,hashes,job,false);

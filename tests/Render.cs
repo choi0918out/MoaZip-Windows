@@ -128,7 +128,14 @@ class Render {
                 ((Button)w.FindName("RemoveCover")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if(preview.Source!=null || panel.Visibility!=Visibility.Collapsed || app.Suffix()!="zip")throw new Exception("이미지 해제");
                 app.SetCover(new CoverSource(webp));format.SelectedIndex=1;
-                if(pick.Visibility!=Visibility.Collapsed || panel.Visibility!=Visibility.Collapsed || app.Suffix()!="7z")throw new Exception("ZIP 전용");
+                var split=(ComboBox)w.FindName("Split");
+                if(pick.Visibility!=Visibility.Visible || panel.Visibility!=Visibility.Visible || app.Suffix()!="7z" ||
+                    split.IsEnabled || split.SelectedIndex!=0 || !zip.Content.ToString().Contains(".7z"))throw new Exception("7Z 이미지");
+                picture.IsChecked=true;
+                if(app.Suffix()!="webp")throw new Exception("7Z 이미지 확장자");
+                CheckCoverBounds(w,panel);
+                format.SelectedIndex=2;
+                if(panel.Visibility!=Visibility.Collapsed || pick.Visibility!=Visibility.Collapsed)throw new Exception("TAR 이미지 제한");
                 format.SelectedIndex=0;
             }
             app.Switch(0);
@@ -136,7 +143,7 @@ class Render {
                 try {using(File.Open(webp,FileMode.Open,FileAccess.ReadWrite,FileShare.None))return true;}
                 catch(IOException){return false;}
             });
-            Console.WriteLine("이미지 붙이기 및 해제, 교체, ZIP 전용, 테마와 최소 크기 검사 통과");
+            Console.WriteLine("이미지 붙이기 및 해제, 교체, ZIP·7Z, 테마와 최소 크기 검사 통과");
         } finally {Directory.Delete(root,true);}
     }
     static void CheckEncodings(App app) {
