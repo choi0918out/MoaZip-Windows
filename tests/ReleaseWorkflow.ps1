@@ -1,0 +1,176 @@
+#Requires -Version 7.0
+# 임시 파일과 모의 Git/GitHub 응답만 사용한다.
+. "$PSScriptRoot/../.github/scripts/Release.ps1"
+
+function Assert-Test($Ok, $Message) {
+    if (!$Ok) { throw "배포 테스트 실패 · $Message" }
+}
+
+function Assert-Rejected([scriptblock]$Action, $Pattern) {
+    try { & $Action | Out-Null }
+    catch {
+        if ($_.Exception.Message -match $Pattern) { return }
+        throw
+    }
+    throw "배포 금지 조건을 통과했습니다 · $Pattern"
+}
+
+function git {
+    $script:LASTEXITCODE = 0
+    switch ($args[0]) {
+        'rev-parse' { return $env:GITHUB_SHA }
+        'merge-base' { return }
+        'ls-tree' { if ($hasWorkflow) { return '.github/workflows/release.yml' } }
+        'show' {
+            Assert-Test ($args[1] -ceq "$($env:PUSH_BEFORE):build.ps1") '푸시 직전 커밋 사용'
+            return ('$version = ''{0}''' -f $old)
+        }
+        default { throw '예상하지 않은 Git 명령' }
+    }
+}
+
+function Invoke-ReleaseApi($Path, $Method = 'GET', $Body, $Upload) {
+    $calls.Add("$Method $Path")
+    $commit = @{ object = @{ sha = $env:GITHUB_SHA } }
+    switch ("$Method $Path") {
+        'GET git/matching-refs/tags/v' { return ,@(@{ ref = "refs/tags/$existingTag" }) }
+        'GET releases?per_page=100&page=1' { return ,@(@{ id = 1; tag_name = $existingRelease }) }
+        'GET git/ref/heads/main' {
+            if ($stale -or ($changed -and $calls.Contains('POST releases'))) { return @{ object = @{ sha = '변경' } } }
+            return $commit
+        }
+        'POST git/refs' {
+            Assert-Test ($Body.sha -ceq $env:GITHUB_SHA -and $Body.ref -ceq 'refs/tags/v2.12.0') '태그 대상'
+            return $commit
+        }
+        'POST releases' {
+            Assert-Test ($Body.draft -and $Body.body -ceq '- 배포 내용' -and $Body.target_commitish -ceq $env:GITHUB_SHA) '초안 내용'
+            return $release
+        }
+        'POST releases/2/assets?name=MoaZip-2.12.0-win-x64.zip' {
+            Assert-Test ($Upload -ceq $zip.Path) '업로드 경로'
+            return
+        }
+        'GET git/ref/tags/v2.12.0' { return $commit }
+        'GET releases/2' { return $release }
+        'PATCH releases/2' {
+            Assert-Test (!$Body.draft -and $Body.make_latest -ceq 'true') '최신 릴리스 공개'
+            $release.draft = $false
+            return
+        }
+        'GET releases/latest' { return $release }
+        default { throw "예상하지 않은 API 호출 $Method $Path" }
+    }
+}
+
+function Invoke-WebRequest($Uri, $OutFile, $TimeoutSec) {
+    Assert-Test ($Uri -ceq $zip.Url) '공개 URL'
+    Copy-Item -LiteralPath $zip.Path -Destination $OutFile -Force
+    if ($badDownload) { Add-Content -LiteralPath $OutFile -Value '변경' }
+    $calls.Add('다운로드')
+}
+function Start-Sleep($Seconds) {}
+
+$names = 'GITHUB_REPOSITORY','GITHUB_EVENT_NAME','GITHUB_REF','PUSH_BEFORE','GITHUB_SHA','GITHUB_TOKEN'
+$saved = @{}
+foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+$tempRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath
+$testId = [guid]::NewGuid().ToString('N')
+$temp = New-Item -ItemType Directory -Path (Join-Path $tempRoot $testId)
+Push-Location -LiteralPath $temp.FullName
+try {
+    $env:GITHUB_TOKEN = '테스트'
+    $env:GITHUB_REPOSITORY = 'choi0918out/MoaZip-Windows'
+    $env:GITHUB_EVENT_NAME = 'push'
+    $env:GITHUB_REF = 'refs/heads/main'
+    $env:GITHUB_SHA = 'a' * 40
+    $env:PUSH_BEFORE = 'b' * 40
+    New-Item -ItemType Directory -Path engine, incoming | Out-Null
+    'version = "2.12.0"' | Set-Content ./engine/Cargo.toml
+    '$version = ''2.12.0''' | Set-Content ./build.ps1
+    $changelog = @'
+# 변경 기록
+
+## 2.13.0 (미공개 로컬판)
+- 제외
+
+## 2.12.0
+- 배포 내용
+
+## 2.11.1
+- 이전 버전
+'@
+    $changelog | Set-Content ./CHANGELOG.md
+    Assert-Rejected { Get-BuildVersion '$version = ''2.12''' } '정식 버전'
+    Assert-Rejected { Get-BuildVersion '$version = ''02.12.0''' } '처리할 수 없는'
+    Assert-Rejected { Get-ReleaseNotes '2.13.0' $changelog } '정식 항목'
+    Assert-Rejected { Get-ReleaseNotes '2.12.0' ($changelog + [Environment]::NewLine + $changelog) } '정식 항목'
+    Assert-Rejected { Get-ReleaseNotes '2.12.0' '## 2.12.0' } '비어'
+    $old = '2.9.9'
+    $hasWorkflow = $false
+    Assert-Test (!(Get-ReleasePlan).Publish) '워크플로 도입'
+    $hasWorkflow = $true
+    $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
+    Assert-Test (!(Get-ReleasePlan).Publish) '수동 실행'
+    $env:GITHUB_EVENT_NAME = 'push'
+    $env:GITHUB_REF = 'refs/heads/other'
+    Assert-Test (!(Get-ReleasePlan).Publish) '다른 브랜치'
+    $env:GITHUB_REF = 'refs/heads/main'
+    $plan = Get-ReleasePlan
+    Assert-Test ($plan.Publish -and $plan.Notes -ceq '- 배포 내용') '정식 버전 상승과 변경 기록 추출'
+    $old = '2.12.0'
+    Assert-Test (!(Get-ReleasePlan).Publish) '동일 버전'
+    $old = '2.13.0'
+    Assert-Rejected { Get-ReleasePlan } '하향'
+    '테스트' | Set-Content ./incoming/other.zip
+    Assert-Rejected { Get-ReleasePackage $plan ./incoming } '이름'
+    Rename-Item -LiteralPath ./incoming/other.zip -NewName $plan.FileName
+    $zip = Get-ReleasePackage $plan ./incoming
+    Assert-Rejected { Get-ReleasePackage $plan ./incoming '' } 'SHA-256'
+    $calls = [Collections.Generic.List[string]]::new()
+    $asset = @{
+        name = $plan.FileName; size = $zip.Size; state = 'uploaded'
+        digest = "sha256:$($zip.Hash.ToLowerInvariant())"; browser_download_url = $zip.Url
+    }
+    $release = @{ id = 2; tag_name = $plan.Tag; draft = $true; prerelease = $false; assets = @($asset) }
+    $existingTag = 'v2.12'
+    $existingRelease = 'v2.11.1'
+    $stale = $changed = $badDownload = $false
+    Assert-Rejected { Publish-MoaZip $plan $zip } '같거나 더 높은'
+    $existingTag = 'v2.11.1'
+    $existingRelease = 'v2.13.0'
+    Assert-Rejected { Publish-MoaZip $plan $zip } '같거나 더 높은'
+    $existingRelease = 'v2.11.1'
+    $stale = $true
+    Assert-Rejected { Publish-MoaZip $plan $zip } 'main'
+    Assert-Test (!($calls -match '^POST')) '이미 지난 커밋 또는 기존 릴리스 보호'
+    $stale = $false
+    $changed = $true
+    Assert-Rejected { Publish-MoaZip $plan $zip } 'main'
+    $changed = $false
+    $release.assets = @($asset, $asset)
+    Assert-Rejected { Publish-MoaZip $plan $zip } '개수'
+    $release.assets = @($asset)
+    $asset.digest = 'sha256:0'
+    Assert-Rejected { Publish-MoaZip $plan $zip } '불일치'
+    Assert-Test (!($calls -match '^PATCH')) '검증 전 공개 차단'
+    $asset.digest = "sha256:$($zip.Hash.ToLowerInvariant())"
+    $calls.Clear()
+    Publish-MoaZip $plan $zip 6>$null
+    Assert-Test ($calls[-2] -eq 'GET releases/latest' -and $calls[-1] -eq '다운로드' -and $calls.Contains('PATCH releases/2')) '공개 및 다운로드'
+    $badDownload = $true
+    Assert-Rejected { Test-PublicDownload $zip } '다운로드 SHA-256'
+    Write-Host '배포 조건·태그 보호·초안·최신 릴리스·다운로드 모의 검사 통과'
+} finally {
+    foreach ($name in $names) {
+        if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
+        else { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
+    Pop-Location
+    $resolved = (Resolve-Path -LiteralPath $temp.FullName).ProviderPath
+    if (![IO.Path]::IsPathFullyQualified($resolved) -or $resolved -cne (Join-Path $tempRoot $testId) -or
+        (Get-Item -LiteralPath $resolved).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+        throw '검사 임시 폴더 경로가 변경되어 정리하지 않았습니다.'
+    }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+}

@@ -1,0 +1,185 @@
+#Requires -Version 7.0
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$repo = 'choi0918out/MoaZip-Windows'
+
+function Get-BuildVersion([string]$Source) {
+    $lines = [regex]::Matches($Source, '(?m)^\s*\$version[ \t]*=[ \t]*''([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})''[ \t]*\r?$')
+    if ($lines.Count -ne 1) { throw "build.ps1의 정식 버전 X.Y.Z가 필요합니다." }
+    $text = $lines[0].Groups[1].Value
+    $v = [version]$text
+    if ($v.ToString() -cne $text -or [Math]::Max($v.Major, [Math]::Max($v.Minor, $v.Build)) -gt 65534) {
+        throw "앱에서 처리할 수 없는 버전 $text"
+    }
+    return $v
+}
+
+function Get-ReleaseNotes([version]$Version, [string]$Changelog) {
+    $heading = [regex]::Escape($Version.ToString())
+    $sections = [regex]::Matches($Changelog, "(?ms)^##[ \t]+$heading[ \t]*(?:\r?\n|\z)(.*?)(?=^##[ \t]+|\z)")
+    if ($sections.Count -ne 1) { throw "CHANGELOG.md에 정식 항목 '## $Version'이 하나 있어야 합니다." }
+    $notes = $sections[0].Groups[1].Value.Trim()
+    if (!$notes) { throw "변경 기록이 비어 있습니다." }
+    return $notes
+}
+
+function Get-ReleasePlan {
+    $version = Get-BuildVersion (Get-Content ./build.ps1 -Raw)
+    $notes = Get-ReleaseNotes $version (Get-Content ./CHANGELOG.md -Raw)
+    $manifest = Get-Content ./engine/Cargo.toml -Raw
+    if ($manifest -cnotmatch ('(?m)^version\s*=\s*"' + [regex]::Escape($version.ToString()) + '"[ \t]*\r?$')) {
+        throw "Rust 패키지 버전을 $version 버전과 맞춰 주세요."
+    }
+    $publish = $false
+    $reason = '검증 전용'
+    $before = $env:PUSH_BEFORE
+    if ($env:GITHUB_REPOSITORY -ceq $repo -and $env:GITHUB_EVENT_NAME -ceq 'push' -and
+        $env:GITHUB_REF -ceq 'refs/heads/main' -and $before -cne ('0' * 40)) {
+        if ($before -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$' -or
+            (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw '푸시 커밋 확인 실패' }
+        git merge-base --is-ancestor $before HEAD
+        if ($LASTEXITCODE) { throw '이전 main 커밋이 현재 이력에 없습니다.' }
+        $workflow = git ls-tree --name-only $before -- .github/workflows/release.yml
+        if ($LASTEXITCODE) { throw '이전 워크플로 확인 실패' }
+        if ($workflow) {
+            $source = git show "$($before):build.ps1"
+            if ($LASTEXITCODE) { throw '푸시 직전 버전 확인 실패' }
+            $old = Get-BuildVersion ($source -join [Environment]::NewLine)
+            if ($version -lt $old) { throw "버전 하향 금지 ($old → $version)" }
+            $publish = $version -gt $old
+            $reason = if ($publish) { "정식 배포 대상 ($old → $version)" } else { '버전 유지, 검증 전용' }
+        } else { $reason = '워크플로 최초 도입, 검증 전용' }
+    }
+    return [pscustomobject]@{
+        Version = $version; Notes = $notes; Publish = $publish; Reason = $reason
+        Tag = "v$version"; FileName = "MoaZip-$version-win-x64.zip"
+    }
+}
+
+function Get-ReleasePackage($Plan, [string]$Directory, [string]$ExpectedHash = '') {
+    $files = @(Get-ChildItem -LiteralPath $Directory -File -Force)
+    if ($files.Count -ne 1 -or $files[0].Name -cne $Plan.FileName -or $files[0].Length -le 0 -or
+        $files[0].Length -gt 64MB) { throw '배포 ZIP 이름, 개수 또는 크기 오류' }
+    $file = $files[0]
+    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    if ($PSBoundParameters.ContainsKey('ExpectedHash') -and $hash -cne $ExpectedHash) {
+        throw '빌드와 보관본 SHA-256 불일치'
+    }
+    return [pscustomobject]@{
+        Path = $file.FullName; Size = $file.Length; Hash = $hash
+        Url = "https://github.com/$repo/releases/download/$($Plan.Tag)/$($Plan.FileName)"
+    }
+}
+
+function Test-UpdatePackage($Plan, $Zip) {
+    $metadata = @{
+        tag_name = $Plan.Tag; draft = $false; prerelease = $false
+        assets = @(@{
+            name = $Plan.FileName; size = $Zip.Size; digest = "sha256:$($Zip.Hash)"
+            browser_download_url = $Zip.Url
+        })
+    }
+    $metadata | ConvertTo-Json -Depth 4 | Set-Content ./build/release.json -Encoding utf8
+    & ./build/UpdateTest.exe --local ./build/release.json $Zip.Path
+    if ($LASTEXITCODE) { throw '앱 업데이트 패키지 검사 실패' }
+}
+
+function Invoke-ReleaseApi([string]$Path, [string]$Method = 'GET', $Body, [string]$Upload) {
+    $options = @{
+        Headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = 'application/vnd.github+json' }
+        Method = $Method; TimeoutSec = 120
+        Uri = "https://api.github.com/repos/$repo/$Path"
+    }
+    if ($Upload) {
+        $options.Uri = "https://uploads.github.com/repos/$repo/$Path"
+        $options.InFile = $Upload
+        $options.ContentType = 'application/zip'
+    } elseif ($Body) {
+        $options.Body = $Body | ConvertTo-Json -Compress
+        $options.ContentType = 'application/json; charset=utf-8'
+    }
+    Invoke-RestMethod @options
+}
+
+function Assert-ReleaseTarget($Plan, [long]$DraftId = 0) {
+    # 최신 표시가 옛 버전에 붙었거나, 태그가 삭제된 릴리스와 초안이 있어도 보호한다.
+    $refs = Invoke-ReleaseApi 'git/matching-refs/tags/v'
+    $tags = @(foreach ($ref in $refs) {
+        $name = $ref.ref -creplace '^refs/tags/', ''
+        if ($DraftId -and $name -ceq $Plan.Tag) {
+            if ($ref.object.sha -cne $env:GITHUB_SHA) { throw '태그 대상 변경 감지' }
+            continue
+        }
+        $name
+    })
+    for ($page = 1; ; $page++) {
+        $items = Invoke-ReleaseApi "releases?per_page=100&page=$page"
+        foreach ($item in $items) {
+            if (!$DraftId -or $item.id -ne $DraftId) { $tags += $item.tag_name }
+        }
+        if ($items.Count -lt 100) { break }
+    }
+    foreach ($tag in $tags) {
+        if ($tag -cmatch '^v([0-9]+\.[0-9]+)(\.[0-9]+)?$') {
+            $existing = if ($Matches[2]) { [version]$tag.Substring(1) } else { [version]"$($Matches[1]).0" }
+            if ($existing -ge $Plan.Version) { throw "같거나 더 높은 버전이 있습니다 ($tag)." }
+        }
+    }
+    if ($DraftId -and (Invoke-ReleaseApi "git/ref/tags/$($Plan.Tag)").object.sha -cne $env:GITHUB_SHA) {
+        throw '배포 태그 확인 실패'
+    }
+    if ((Invoke-ReleaseApi 'git/ref/heads/main').object.sha -cne $env:GITHUB_SHA) {
+        throw 'main이 변경되어 이전 커밋을 배포할 수 없습니다.'
+    }
+}
+
+function Assert-ReleaseAsset($Release, $Plan, $Zip, [long]$Id, [bool]$Draft) {
+    if ($Release.id -ne $Id -or $Release.tag_name -cne $Plan.Tag -or $Release.draft -ne $Draft -or
+        $Release.prerelease -or $Release.assets.Count -ne 1) { throw '릴리스 상태 또는 자산 개수 오류' }
+    $asset = $Release.assets[0]
+    if ($asset.name -cne $Plan.FileName -or $asset.state -cne 'uploaded' -or $asset.size -ne $Zip.Size -or
+        $asset.digest -ne "sha256:$($Zip.Hash)" -or (!$Draft -and $asset.browser_download_url -cne $Zip.Url)) {
+        throw '릴리스 ZIP 이름, 크기, SHA-256 또는 주소 불일치'
+    }
+}
+
+function Test-PublicDownload($Zip) {
+    $temp = New-TemporaryFile
+    try {
+        Invoke-WebRequest -Uri $Zip.Url -OutFile $temp.FullName -TimeoutSec 120
+        if ((Get-FileHash -LiteralPath $temp.FullName -Algorithm SHA256).Hash -cne $Zip.Hash) {
+            throw '공개 다운로드 SHA-256 불일치'
+        }
+    } finally { Remove-Item -LiteralPath $temp.FullName }
+}
+
+function Publish-MoaZip($Plan, $Zip) {
+    if (!$Plan.Publish -or !$env:GITHUB_TOKEN) { throw '배포 조건을 만족하지 않습니다.' }
+    Assert-ReleaseTarget $Plan
+    # 새 참조만 생성한다. 동시 생성 충돌 시 GitHub가 요청을 거부한다.
+    $tag = Invoke-ReleaseApi 'git/refs' POST @{ ref = "refs/tags/$($Plan.Tag)"; sha = $env:GITHUB_SHA }
+    if ($tag.object.sha -cne $env:GITHUB_SHA) { throw '생성된 태그 확인 실패' }
+    $draft = Invoke-ReleaseApi 'releases' POST @{
+        tag_name = $Plan.Tag; target_commitish = $env:GITHUB_SHA; name = "모아집 $($Plan.Version)"
+        body = $Plan.Notes; draft = $true; prerelease = $false
+    }
+    $id = [long]$draft.id
+    if ($id -le 0 -or !$draft.draft -or $draft.tag_name -cne $Plan.Tag) { throw '초안 생성 확인 실패' }
+    $null = Invoke-ReleaseApi "releases/$id/assets?name=$($Plan.FileName)" POST -Upload $Zip.Path
+    Assert-ReleaseTarget $Plan $id
+    Assert-ReleaseAsset (Invoke-ReleaseApi "releases/$id") $Plan $Zip $id $true
+    $null = Invoke-ReleaseApi "releases/$id" PATCH @{ draft = $false; make_latest = 'true' }
+
+    # 공개 직후 최신 API와 다운로드 주소에 반영되기까지 잠시 걸릴 수 있다.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Assert-ReleaseAsset (Invoke-ReleaseApi 'releases/latest') $Plan $Zip $id $false
+            Test-PublicDownload $Zip
+            Write-Host "최신 릴리스와 다운로드 검증 완료 $($Plan.Tag) SHA-256 $($Zip.Hash)"
+            return
+        } catch {
+            if ($attempt -ge 5) { throw }
+            Start-Sleep -Seconds 5
+        }
+    }
+}
