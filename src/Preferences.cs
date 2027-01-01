@@ -11,13 +11,15 @@ using Forms=System.Windows.Forms;
 
 namespace Moa {
     internal partial class App {
-        void OpenPreferences() {OpenPreferences(0);}
+        void OpenPreferences() {OpenPreferences(C<UIElement>("UpdateNotice").Visibility==Visibility.Visible?5:0);}
         void OpenPreferences(int page) {
             var original=appearance;
             appearance=original.Copy();
             bool committed=false;
             try {
                 var dialog=new Preferences(Window,appearance,themePath,defaults,optionsPath);
+                dialog.ConnectUpdates(this);
+                if(page==5)Visible("UpdateNotice",false);
                 dialog.ViewChanged=ApplyFileLayout;
                 if(page!=0)dialog.ShowPage(page);
                 dialog.Link("Tune",delegate{
@@ -29,6 +31,7 @@ namespace Moa {
                 dialog.Link("ShellMenu",()=>Prompt.Explorer(dialog.Host,ExplorerMenu.Current()));
                 committed=dialog.Host.ShowDialog()==true;
                 if(committed) {
+                    if(dialog.Pending!=null){FinishUpdate(dialog.Pending);return;}
                     var previous=defaults;
                     defaults=dialog.Options;
                     if(mode==3) {
@@ -99,7 +102,9 @@ namespace Moa {
             InitFileView();
             InitAssociations();
             InitOperations(options);
+            InitUpdates(optionsPath);
             Link("Reset",delegate{
+                if(page==5){Find<CheckBox>("AutoUpdate").IsChecked=false;return;}
                 if(page==3){state.Layout=0;state.SystemIcons=false;Refresh();return;}
                 if(page!=0){SetOptions(new OperationDefaults(),page);return;}
                 state.Mode=ColorMode.System;state.Density=1;state.Hex=Theme.Swatches[0];Refresh();});

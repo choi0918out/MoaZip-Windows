@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using System.Linq;
 using System.Threading;
+using System.Net.Http;
+using System.Threading.Tasks;
 using Moa;
 
 class Interaction {
@@ -43,6 +45,16 @@ class Interaction {
             if(cancel) win.DialogResult=false; else Click(buttons.Children.OfType<Button>().Last());
         }));
     }
+    sealed class UpdateApi : HttpMessageHandler {
+        internal static int Requests;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token) {
+            if(request.RequestUri.AbsoluteUri!=Release.Api)throw new Exception("Unexpected URL");
+            Interlocked.Increment(ref Requests);
+            return Task.FromResult(new HttpResponseMessage {
+                Content=new StringContent("{\"tag_name\":\"v"+Release.Current.ToString(3)+"\",\"prerelease\":false,\"draft\":false,\"assets\":[]}")
+            });
+        }
+    }
     static void PreferencesTest(App app,string root) {
         Window w=app.Window;
         var open=(Button)w.FindName("Preferences");
@@ -74,12 +86,78 @@ class Interaction {
             hex.Text="a42dcc";
             if(app.appearance.Hex!="#A42DCC")throw new Exception("Custom color");
         });
+        Release.TestTransport=()=>new UpdateApi();
+        Action<int> startup=expected=>{
+            var restarted=new App(new Vault(Path.Combine(root,"state")),Path.Combine(root,"performance.txt"));
+            try {
+                var win=restarted.Window;
+                win.ShowInTaskbar=false;win.ShowActivated=false;win.WindowState=WindowState.Minimized;win.Show();
+                var task=restarted.CheckAtStartup(restarted.CheckSerial);
+                Wait(()=>task.IsCompleted);
+                task.GetAwaiter().GetResult();
+                if(UpdateApi.Requests!=expected)throw new Exception("Unexpected automatic update request count "+UpdateApi.Requests);
+            } finally {restarted.Window.Close();}
+        };
+        Action<FrameworkElement> manual=view=>{
+            int before=UpdateApi.Requests;
+            var check=(Button)view.FindName("CheckUpdate");
+            Click(check);
+            // This callback runs at ApplicationIdle inside a modal preferences window.
+            // Pump lower-priority dispatcher operations so the async click can resume.
+            var until=DateTime.UtcNow.AddSeconds(8);
+            while(!check.IsEnabled && DateTime.UtcNow<until)
+                Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.SystemIdle,new Action(()=>Thread.Sleep(10)));
+            if(!check.IsEnabled)throw new Exception("Update button timeout, requests "+UpdateApi.Requests);
+            if(UpdateApi.Requests!=before+1 || ((TextBlock)view.FindName("LatestVersion")).Text!=Release.Current.ToString(3))
+                throw new Exception("Manual update check");
+        };
+        startup(0);
+        show(view=>{
+            Click((Button)view.FindName("Page5"));
+            if(((TextBlock)view.FindName("CurrentVersion")).Text!=Release.Current.ToString(3) ||
+                ((CheckBox)view.FindName("AutoUpdate")).IsChecked!=false)throw new Exception("Update defaults");
+            ((RadioButton)((Panel)view.FindName("Themes")).Children[1]).IsChecked=true;
+            Picture(view,"updates212-light");
+            manual(view);
+            ((RadioButton)((Panel)view.FindName("Themes")).Children[2]).IsChecked=true;
+            app.Publish(new Release{Label="3.0",Number=new Version(3,0,0,0),Digest="test"});
+            if(!((Button)view.FindName("InstallUpdate")).IsVisible)throw new Exception("Update missing");
+            Picture(view,"updates212-dark");
+            app.Publish(new Release{Label=Release.Current.ToString(3),Number=Release.Current});
+            ((CheckBox)view.FindName("AutoUpdate")).IsChecked=true;
+        });
+        if(UpdateOptions.Enabled(Path.Combine(root,"operations.txt")))throw new Exception("Update cancel");
+        startup(1);
         if(app.appearance.Mode!=ColorMode.System || File.Exists(file) || ((DataGrid)w.FindName("List")).RowHeight!=38)throw new Exception("Cancel theme");
         show(view=>{
             ((RadioButton)((Panel)view.FindName("Themes")).Children[2]).IsChecked=true;
             ((TextBox)view.FindName("Hex")).Text="#3986DE";
             Click((Button)view.FindName("SaveTheme"));
         });
+        show(view=>{
+            Click((Button)view.FindName("Page5"));
+            ((CheckBox)view.FindName("AutoUpdate")).IsChecked=true;
+            Click((Button)view.FindName("SaveTheme"));
+        });
+        startup(2);
+        startup(2);
+        show(view=>{
+            Click((Button)view.FindName("Page5"));
+            if(((CheckBox)view.FindName("AutoUpdate")).IsChecked!=true)throw new Exception("Update opt in");
+            manual(view);
+            Click((Button)view.FindName("Reset"));
+            if(((CheckBox)view.FindName("AutoUpdate")).IsChecked!=false)throw new Exception("Update reset");
+            Click((Button)view.FindName("SaveTheme"));
+        });
+        File.Delete(Path.Combine(root,"updates.last"));
+        startup(3);
+        show(view=>{
+            Click((Button)view.FindName("Page5"));
+            if(((CheckBox)view.FindName("AutoUpdate")).IsChecked!=false)throw new Exception("Update opt out");
+            manual(view);
+        });
+        Release.TestTransport=null;
+        Console.WriteLine("Update opt-in, cancel, restart, daily limit, reset and manual check PASS");
         if(Theme.Load(file).Hex!="#3986DE" || !(bool)w.Resources["DarkMode"])throw new Exception("Save theme");
         show(view=>{
             NextDialog(b=>{Picture(b,"tune20-dark");},true);

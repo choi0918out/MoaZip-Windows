@@ -273,6 +273,7 @@
     <Grid.RowDefinitions><RowDefinition Height="27"/><RowDefinition Height="72"/></Grid.RowDefinitions>
     <DockPanel>
      <StackPanel Name="ArchiveMenus" Orientation="Horizontal"/>
+     <Button Name="BarUpdate" DockPanel.Dock="Right" Style="{StaticResource Bare}" Visibility="{Binding Visibility,ElementName=UpdateNotice}" Height="26" FontSize="12" Foreground="{DynamicResource AccentText}" Content="새 버전 보기"/>
      <Button Name="ArchiveHome" DockPanel.Dock="Right" Style="{StaticResource Bare}" Height="26" FontSize="12" Content="처음 화면" ToolTip="Alt+Home"/>
      <TextBlock Text="{Binding Text,ElementName=Heading}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,0"/>
     </DockPanel>
@@ -323,7 +324,7 @@
       <TextBlock Style="{StaticResource Icon}" Margin="0" Text="&#xE897;" AutomationProperties.Name="도움말"/>
      </Button>
      <Button DockPanel.Dock="Right" Name="Preferences" Style="{StaticResource Bare}" ToolTip="설정  Ctrl+Shift+," AutomationProperties.Name="설정">
-      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE713;"/><TextBlock Text="설정"/></StackPanel>
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE713;"/><TextBlock Text="설정"/><Ellipse Name="UpdateNotice" Fill="{DynamicResource AccentText}" Width="8" Height="8" Margin="5,0,0,0" Visibility="Collapsed"/></StackPanel>
      </Button>
      <Button DockPanel.Dock="Right" Name="Associations" Style="{StaticResource Bare}" ToolTip="파일 형식별 기본 앱 설정">
       <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE71B;"/><TextBlock Text="기본 앱"/></StackPanel>

@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.11.1.0")]
+[assembly: AssemblyVersion("2.12.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -65,6 +65,7 @@ namespace Moa {
             });
             SetupBatch();
             On("Associations",()=>OpenPreferences(4));
+            On("BarUpdate",()=>{if(active==null)OpenPreferences(5);});
             On("Explorer",ConfigureExplorer);
             On("Smart",async ()=>{await QuickExtract(ExtractMode.Smart);});
             On("Home",GoHome);
@@ -599,6 +600,11 @@ namespace Moa {
             },created?null:file,pending:pending);
         }
         [STAThread] public static void Main(string[] args) {
+#if MOAZIP_RELEASE
+            if(args.Length==1 && args[0]==UpdateHelper.ApplyArg){UpdateHelper.Run();return;}
+            bool restarted=args.Length==1 && args[0]==UpdateHelper.RestartArg;
+            if(restarted)args=new string[0];
+#endif
             // Resolve the UI font while the main thread loads markup. Only WPF's
             // process-wide font cache is shared. All controls stay on the STA.
             Task.Run(delegate {
@@ -613,6 +619,11 @@ namespace Moa {
             };
             try {
                 var app=new App(startup:args);
+#if MOAZIP_RELEASE
+                if(restarted)app.Window.ContentRendered+=delegate{UpdateHelper.Complete();};
+                else if(args.Length==0 || (args.Length==1 && Archive.Known(args[0])) ||
+                    (args.Length==3 && args[0]=="--explorer" && args[1]=="open"))app.Window.ContentRendered+=app.AutoCheck;
+#endif
                 application.Run(app.Window);
             } catch(Exception e) { MessageBox.Show(e.GetBaseException().Message,"모아집"); }
         }

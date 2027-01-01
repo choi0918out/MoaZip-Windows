@@ -23,16 +23,26 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 빌드 스크립트는 vendor 파일의 해시를 확인하고 WPF 아이콘과 실행 파일을 만듭니다. 테스트를 생략하려면 `-Test`를 빼세요. 두 경우 모두 빌드와 ZIP 패키징이 성공하면 마지막에 실행 폴더를 갱신합니다.
 
 - 평소 실행하거나 바로 가기로 지정할 경로는 `dist\Current\MoaZip.exe`입니다. 버전이 바뀌어도 경로는 같습니다.
-- 2.11.1 보관본은 `dist\2.11.1\MoaZip`과 `dist\MoaZip-2.11.1-win-x64.zip`입니다. 같은 버전을 다시 빌드하면 이 두 결과물이 갱신됩니다.
+- 2.12.0 보관본은 `dist\2.12.0\MoaZip`과 `dist\MoaZip-2.12.0-win-x64.zip`입니다. 같은 버전을 다시 빌드하면 이 두 결과물이 갱신됩니다.
 - `deploy-current.ps1`은 별도 임시 폴더에 전체 파일을 복사하고 ZIP과 파일별 SHA-256을 대조합니다. 검증 후 기존 Current를 옮기고 새 폴더를 배치합니다. 교체 실패 시 기존 폴더를 복원합니다. Windows 파일 연결과 설정은 변경하지 않습니다.
 
 배치만 실패했다면 모아집과 파일을 사용하는 프로그램을 닫으세요. 탐색기가 DLL을 사용 중이면 탐색기를 다시 시작한 뒤 시도하세요. 양쪽 폴더에 개인 파일이나 정션을 두지 마세요. 추가 항목을 따로 보관하고 보관본과 ZIP이 일치하는지 확인한 후, PowerShell 7에서 해당 버전으로 배치만 재시도할 수 있습니다.
 
 ~~~powershell
-.\deploy-current.ps1 -Version 2.11.1
+.\deploy-current.ps1 -Version 2.12.0
 ~~~
 
-`-Test`는 `build` 아래 임시 사본으로 배치와 실패 시 보존을 검사합니다. 2.11 보관 폴더와 ZIP이 모두 있으면 28개에서 46개로 교체하는 검사도 자동으로 수행합니다. `.\tests\DeployCurrent.ps1 -Version 2.11.1 -PreviousVersion 2.11`로 이 검사만 다시 실행할 수 있습니다. 이후 배포 파일 구성이 달라지면 `deploy-current.ps1`의 허용 목록을 갱신하고 이전 버전의 Current도 인식하도록 호환성을 확인하세요.
+`-Test`는 `build` 아래 임시 사본으로 배치와 실패 시 보존을 검사합니다. 2.11 보관 폴더와 ZIP이 모두 있으면 28개에서 46개로 교체하는 검사도 자동으로 수행합니다. `.\tests\DeployCurrent.ps1 -Version 2.12.0 -PreviousVersion 2.11`로 이 검사만 다시 실행할 수 있습니다. 이후 배포 파일 구성이 달라지면 `deploy-current.ps1`의 허용 목록을 갱신하고 이전 버전의 Current도 인식하도록 호환성을 확인하세요.
+
+## 앱 내 업데이트
+
+- 기본값은 자동 확인 꺼짐입니다. 배포 빌드에서 일반 실행과 파일 열기 시 첫 화면 표시 뒤 사용자가 저장한 `updates.txt`가 정확히 `1`인 경우에만 24시간마다 자동 확인합니다. 파일 누락·손상·기본값 복원은 꺼짐으로 처리합니다. 수동 확인에는 이 설정과 시간 제한을 적용하지 않습니다. 탐색기 일회성 작업과 테스트 실행에는 자동 요청이 없습니다. 설정과 마지막 시각은 기존 설정 폴더의 `updates.txt`와 `updates.last`에 기록합니다.
+- `src\Releases.cs`가 고정 저장소의 HTTPS releases/latest API를 조회합니다. 정식 vX.Y 또는 vX.Y.Z만 숫자로 비교하며 정확한 태그와 이름에 맞는 x64 ZIP, 크기와 GitHub가 제공한 SHA-256 digest가 필요합니다. API 1 MiB·15초, ZIP 64 MiB·120초, 압축 해제 총 128 MiB 제한을 둡니다. 다운로드 리디렉션은 HTTPS release-assets.githubusercontent.com으로 최대 3번만 허용합니다.
+- `src\UpdateHelper.cs`는 사용자 동의 후 현재 실행 파일의 사본을 같은 드라이브의 형제 폴더에서 실행합니다. 실제 부모 프로세스의 경로와 프로그램 해시를 확인하고, 파이프로 받은 ZIP을 독립적으로 다시 조회한 릴리스 정보와 대조합니다. 경로나 해시를 명령줄에서 받지 않습니다.
+- `src\UpdateFiles.cs`가 정해진 46개 파일과 버전, 재분석 지점, 잠금 및 압축 해제 후 파일별 해시를 검사합니다. `dist\버전\MoaZip`은 교체하지 않습니다. 창이 실제로 닫히고 부모가 종료된 후에만 기존 폴더를 백업하고 새 폴더로 교체합니다. 시작 실패 시 복원하고 시작 응답이 늦으면 백업을 남깁니다. 배포 구성 변경 시 이 허용 목록과 `deploy-current.ps1`을 함께 검토하세요.
+- `-Test`에서 `tests\UpdateTest.cs`가 모의 HTTP 전송, 잘못된 태그·주소·해시·ZIP과 실행 파일 버전 거부를 검사합니다. 2.11.1 ZIP이 있으면 잠금·추가 파일 보호, 실제 교체·복원도 검사합니다. 외부 네트워크가 필요한 별도 검사는 일반 Windows 사용자 세션에서 `.\build\UpdateTest.exe --online`을 실행합니다. 미리 받은 공식 응답과 ZIP은 `.\build\UpdateTest.exe --local 응답.json 배포.zip`으로 검사합니다. 두 검사 모두 실제 앱을 교체하지 않습니다.
+- `.\build\Interaction.exe --associations`는 임시 설정과 모의 HTTP로 업데이트 화면·저장·취소·초기화·재실행·수동 요청과 연결 설정을 확인하며 `build\updates212-light.png`와 `build\updates212-dark.png`에 화면을 남깁니다.
+- 도우미 격리 검사는 `.\tests\UpdateHost.ps1 -Package dist\MoaZip-2.12.0-win-x64.zip`으로 실행합니다. 임시 폴더에서만 테스트용 3.0.0과 3.0.1 실행 파일을 사용합니다.
 
 ## 구성과 기능 테스트
 
@@ -55,7 +65,7 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 
 ## 기본 앱과 더블클릭
 
-- 표시 버전은 2.11.1, 어셈블리는 2.11.1.0, Rust 패키지는 2.11.1입니다. 배포용 실행 파일만 MOAZIP_RELEASE를 정의합니다. 테스트 빌드는 기본적으로 파일 연결과 탐색기 메뉴 모두 build 아래의 [독립적인 임시 레지스트리 하이브](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regloadappkeyw)만 허용합니다. Windows 설정 실행과 기본 앱 조회는 테스트용 함수로 대체합니다.
+- 표시 버전은 2.12.0, 어셈블리는 2.12.0.0, Rust 패키지는 2.12.0입니다. 배포용 실행 파일만 MOAZIP_RELEASE를 정의합니다. 테스트 빌드는 기본적으로 파일 연결과 탐색기 메뉴 모두 build 아래의 [독립적인 임시 레지스트리 하이브](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regloadappkeyw)만 허용합니다. Windows 설정 실행과 기본 앱 조회는 테스트용 함수로 대체합니다.
 - src\Associations.cs에서 선택한 확장자의 ProgID와 OpenWithProgids, Capabilities를 등록합니다. 기본 앱은 설정용 파일 속성에서 사용자가 변경합니다. 보조 버튼을 누르면 [Windows 설정](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)을 엽니다. Windows 10은 기본 앱 페이지, Windows 11은 registeredAppUser를 사용합니다. 창 복귀와 새로 고침 시 AssocQueryString으로 실제 연결과 실행 경로를 다시 확인합니다.
 - Windows 10에서 보조 버튼을 누르면 src\DefaultNavigation.cs가 백그라운드 스레드에서 UI Automation으로 파일 형식별 목록을 탐색합니다. 설정 창의 포커스와 프로세스, 정확한 확장자와 해당 행의 버튼을 확인합니다. 최대 9초 동안만 새 동작을 요청하며 앱 선택과 확정은 사용자가 합니다. 자동 이동은 Windows가 제공하는 접근성 정보에 따라 제한될 수 있습니다.
 - tests\Icon.cs가 Formats.Extensions의 18개 형식에 맞춰 테스트 및 배포 폴더에 Associations\MoaZip-Default.*를 만듭니다. 배포 검사에서는 2.11.1부터 이 경로의 파일만 크기가 0이어야 합니다. 기존 배포본의 파일 목록과 새 배포본의 파일 목록을 따로 검사합니다.
