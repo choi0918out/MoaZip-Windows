@@ -468,7 +468,7 @@ namespace Moa {
         public string Extract(string target,uint[] ids,Job job) {
             return Extract(target,ids,job,ExtractMode.Folder);
         }
-        internal string Extract(string target,uint[] ids,Job job,ExtractMode mode,string[] dragRoots=null,bool launch=false) {
+        internal string Extract(string target,uint[] ids,Job job,ExtractMode mode,string[] dragRoots=null,bool launch=false,IReader verifiedReader=null) {
             if(dragRoots!=null && (mode!=ExtractMode.Here || target==null || dragRoots.Length==0))
                 throw new ArgumentException("끌어 놓은 위치와 항목을 확인하세요.");
             if(ids==null) ids=Expand(null);
@@ -509,25 +509,29 @@ namespace Moa {
                     }
                     job.Meter.Describe(FormatName(DisplayPath),false,original,Length);
                 }
-                if(UsesRust) {
+                if(UsesRust && verifiedReader==null) {
                     using(var guard=File.OpenRead(FileName)) {
                         if(guard.Length!=Length || stamp!=File.GetLastWriteTimeUtc(FileName))
                             throw new IOException("압축 파일이 바뀌었습니다. 다시 열어 주세요.");
                         RustZip.Extract(FileName,stage,ids.Select(i=>Items[(int)i]).ToList(),job,Names==null?0:Names.Effective,Codec,launch:launch);
                     }
-                } else WithReader(job,delegate(IReader r){
-                    uint n; r.Count(out n);
-                    if(n!=Items.Count) throw new IOException("압축 파일이 바뀌었습니다.");
-                    if(launch)CheckLaunchEntries(r,job);
-                    if(job.Meter!=null)job.Meter.Begin(job.Route,0,ids.Length,"7-Zip",job.Settings.Mode);
-                    using(var op=new Unpacking{Root=stage,Meter=job.Meter,Token=job.Token,Report=job.Report,Secret=job.Secret,Items=Items,
-                        Wanted=new HashSet<uint>(ids),Zone=target==null || launch?null:ReadZone(FileName)}) {
-                        int hr=r.Extract(ids,(uint)ids.Length,target==null?1:0,op);
-                        op.Check(hr,"처리할 수 없습니다. 비밀번호 또는 파일 상태를 확인해 주세요.");
-                        job.Asked|=op.Asked;
-                        if(op.Done!=ids.Length) throw new InvalidDataException("처리되지 않은 항목이 있습니다.");
-                    }
-                });
+                } else {
+                    Action<IReader> unpack=delegate(IReader r){
+                        uint n; r.Count(out n);
+                        if(n!=Items.Count) throw new IOException("압축 파일이 바뀌었습니다.");
+                        if(launch)CheckLaunchEntries(r,job);
+                        if(job.Meter!=null)job.Meter.Begin(job.Route,0,ids.Length,"7-Zip",job.Settings.Mode);
+                        using(var op=new Unpacking{Root=stage,Meter=job.Meter,Token=job.Token,Report=job.Report,Secret=job.Secret,Items=Items,
+                            Wanted=new HashSet<uint>(ids),Zone=target==null || launch?null:ReadZone(FileName)}) {
+                            int hr=r.Extract(ids,(uint)ids.Length,target==null?1:0,op);
+                            op.Check(hr,"처리할 수 없습니다. 비밀번호 또는 파일 상태를 확인해 주세요.");
+                            job.Asked|=op.Asked;
+                            if(op.Done!=ids.Length) throw new InvalidDataException("처리되지 않은 항목이 있습니다.");
+                        }
+                    };
+                    if(verifiedReader==null)WithReader(job,unpack);
+                    else unpack(verifiedReader);
+                }
                 job.Token.ThrowIfCancellationRequested();
                 if(job.Meter!=null)job.Meter.Finish();
                 if(target==null) return null;

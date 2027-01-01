@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
-$version = '2.14.1'
+$version = '2.14.2'
 $dist = "dist\$version\MoaZip"
 $package = "dist\MoaZip-$version-win-x64.zip"
 New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
@@ -77,7 +77,7 @@ if ($Test) {
     Assert-ProcessExit
     & .\build\LaunchTest.exe
     Assert-ProcessExit
-    & $compiler @flags /out:build\RepackTest.exe /r:System.IO.Compression.dll @core tests\RepackTest.cs
+    & $compiler @flags /out:build\RepackTest.exe /r:System.IO.Compression.dll /r:System.Drawing.dll @core tests\RepackTest.cs tests\RepackSample.cs
     Assert-ProcessExit
     & .\build\RepackTest.exe
     Assert-ProcessExit
@@ -101,7 +101,7 @@ if ($Test) {
     Assert-ProcessExit
     & $compiler @flags /out:build\VaultTest.exe @core src\Vault.cs tests\VaultTest.cs
     Assert-ProcessExit
-    & $compiler @flags @wpf "/r:$net\WPF\UIAutomationProvider.dll" /define:UPDATE_HTTP_TEST /out:build\Interaction.exe /main:Interaction (Get-MarkupResource 'Interaction') @app tests\Interaction.cs tests\LaunchTest.cs
+    & $compiler @flags @wpf "/r:$net\WPF\UIAutomationProvider.dll" /define:UPDATE_HTTP_TEST /out:build\Interaction.exe /main:Interaction (Get-MarkupResource 'Interaction') @app tests\Interaction.cs tests\LaunchTest.cs tests\RepackSample.cs
     Assert-ProcessExit
 }
 & $compiler @flags @wpf /define:MOAZIP_RELEASE /target:winexe /win32icon:src\Moa.ico "/out:$dist\MoaZip.exe" (Get-MarkupResource 'MoaZip') @app

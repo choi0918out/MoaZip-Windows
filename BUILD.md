@@ -23,16 +23,16 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 빌드 스크립트는 vendor 파일의 해시를 확인하고 WPF 아이콘과 실행 파일을 만듭니다. 테스트를 생략하려면 `-Test`를 빼세요. 두 경우 모두 빌드와 ZIP 패키징이 성공하면 마지막에 실행 폴더를 갱신합니다.
 
 - 평소 실행하거나 바로 가기로 지정할 경로는 `dist\Current\MoaZip.exe`입니다. 버전이 바뀌어도 경로는 같습니다.
-- 2.14.1 보관본은 `dist\2.14.1\MoaZip`과 `dist\MoaZip-2.14.1-win-x64.zip`입니다. 같은 버전을 다시 빌드하면 이 두 결과물이 갱신됩니다.
+- 2.14.2 보관본은 `dist\2.14.2\MoaZip`과 `dist\MoaZip-2.14.2-win-x64.zip`입니다. 같은 버전을 다시 빌드하면 이 두 결과물이 갱신됩니다.
 - `deploy-current.ps1`은 별도 임시 폴더에 전체 파일을 복사하고 ZIP과 파일별 SHA-256을 대조합니다. 검증 후 기존 Current를 옮기고 새 폴더를 배치합니다. 교체 실패 시 기존 폴더를 복원합니다. Windows 파일 연결과 설정은 변경하지 않습니다.
 
 배치만 실패했다면 모아집과 파일을 사용하는 프로그램을 닫으세요. 탐색기가 DLL을 사용 중이면 탐색기를 다시 시작한 뒤 시도하세요. 양쪽 폴더에 개인 파일이나 정션을 두지 마세요. 추가 항목을 따로 보관하고 보관본과 ZIP이 일치하는지 확인한 후, PowerShell 7에서 해당 버전으로 배치만 재시도할 수 있습니다.
 
 ~~~powershell
-.\deploy-current.ps1 -Version 2.14.1
+.\deploy-current.ps1 -Version 2.14.2
 ~~~
 
-`-Test`는 `build` 아래 임시 사본으로 배치와 실패 시 보존을 검사합니다. 2.11 보관 폴더와 ZIP이 모두 있으면 28개에서 46개로 교체하는 검사도 자동으로 수행합니다. `.\tests\DeployCurrent.ps1 -Version 2.14.1 -PreviousVersion 2.11`로 이 검사만 다시 실행할 수 있습니다. 이후 배포 파일 구성이 달라지면 `deploy-current.ps1`의 허용 목록을 갱신하고 이전 버전의 Current도 인식하도록 호환성을 확인하세요.
+`-Test`는 `build` 아래 임시 사본으로 배치와 실패 시 보존을 검사합니다. 2.11 보관 폴더와 ZIP이 모두 있으면 28개에서 46개로 교체하는 검사도 자동으로 수행합니다. `.\tests\DeployCurrent.ps1 -Version 2.14.2 -PreviousVersion 2.11`로 이 검사만 다시 실행할 수 있습니다. 이후 배포 파일 구성이 달라지면 `deploy-current.ps1`의 허용 목록을 갱신하고 이전 버전의 Current도 인식하도록 호환성을 확인하세요.
 
 ## GitHub 자동 배포
 
@@ -64,7 +64,7 @@ Windows 실행기에서 Rust 1.101.0으로 `./build.ps1 -Test`를 실행하고, 
 - `src\UpdateFiles.cs`가 정해진 46개 파일과 버전, 재분석 지점, 잠금 및 압축 해제 후 파일별 해시를 검사합니다. `dist\버전\MoaZip`은 교체하지 않습니다. 창이 실제로 닫히고 부모가 종료된 후에만 기존 폴더를 백업하고 새 폴더로 교체합니다. 시작 실패 시 복원하고 시작 응답이 늦으면 백업을 남깁니다. 배포 구성 변경 시 이 허용 목록과 `deploy-current.ps1`을 함께 검토하세요.
 - `-Test`에서 `tests\UpdateTest.cs`가 모의 HTTP 전송, 잘못된 태그·주소·해시·ZIP과 실행 파일 버전 거부를 검사합니다. 2.12.0 ZIP이 있으면 잠금·추가 파일 보호, 실제 교체·복원도 검사합니다. 외부 네트워크가 필요한 별도 검사는 일반 Windows 사용자 세션에서 `.\build\UpdateTest.exe --online`을 실행합니다. 미리 받은 공식 응답과 ZIP은 `.\build\UpdateTest.exe --local 응답.json 배포.zip`으로 검사합니다. 두 검사 모두 실제 앱을 교체하지 않습니다.
 - `.\build\Interaction.exe --associations`는 임시 설정과 모의 HTTP로 업데이트 화면·저장·취소·초기화·재실행·수동 요청과 연결 설정을 확인하며 `build\updates212-light.png`와 `build\updates212-dark.png`에 화면을 남깁니다.
-- 도우미 격리 검사는 `.\tests\UpdateHost.ps1 -Package dist\MoaZip-2.14.1-win-x64.zip`으로 실행합니다. 임시 폴더에서만 테스트용 3.0.0과 3.0.1 실행 파일을 사용합니다.
+- 도우미 격리 검사는 `.\tests\UpdateHost.ps1 -Package dist\MoaZip-2.14.2-win-x64.zip`으로 실행합니다. 임시 폴더에서만 테스트용 3.0.0과 3.0.1 실행 파일을 사용합니다.
 
 ## 구성과 기능 테스트
 
@@ -74,6 +74,8 @@ Windows 실행기에서 Rust 1.101.0으로 `./build.ps1 -Test`를 실행하고, 
 - `src\ArchiveLaunch.cs`는 원본 파일 식별 정보, 일반 파일 여부, 경로 중복, 크기, 다운로드 출처를 검사합니다. 실행 준비는 기존 전체 압축 해제 경로를 사용합니다. Rust 작업 5는 전체 선택과 일반 파일 여부를 확인해 임시 폴더에 풀며, 작업 4는 64 MiB 이하 미리보기 전용입니다. 7-Zip도 전체 목록의 특수 항목과 변경 여부를 확인합니다. 파일마다 출처 스트림과 크기를 대조하고 SHA-256을 기록합니다. `src\Launch.cs`는 확인창과 Windows 기본 실행, 자식 종료 후 정리를 담당합니다.
 - `-Test`의 `tests\LaunchTest.cs`는 실행하지 않는 시험용 헤더로 전체 구조, 출처 보존, 암호, 큰 파일, 이름 위장, 원본 교체, 추가·교체·변경·잠금 파일 보존과 정리를 검사합니다. `.\build\Interaction.exe --associations`는 모의 실행으로 확인창과 취소, 창 닫기, 중복 방지, Windows 요청 옵션과 종료 정리를 검사합니다. 시험 화면은 `build\launch2141.png`입니다.
 - `src\ArchiveRepack.cs`는 원본을 읽기 잠금하고 고유 임시 폴더에 풀어 파일별 SHA-256을 기록합니다. 저장 폴더에 임시로 만든 결과를 다시 열어 항목별 경로·종류·크기와 스트리밍 SHA-256을 대조하고 기존 파일을 덮어쓰지 않는 이동으로 확정합니다. `src\Repack.cs`가 설정·진행·완료 화면을 담당합니다.
+- 단일 ZIP에 한해 7-Zip의 Offset과 PhySize로 앞뒤 부가 데이터의 경계를 구합니다. 헤더·볼륨·스텁·항목 검사를 거친 동일한 리더로 ZIP 영역의 항목만 풉니다. 앞부분의 JPG 시작·끝 또는 PNG 서명·IHDR·IEND가 확인되고 보존을 선택하면 원본 이미지와 새 ZIP을 순서대로 복사합니다. 결과의 ZIP 경계와 이미지 바이트도 비교합니다.
+- `tests\RepackSample.cs`와 `tests\RepackTest.cs`는 74,625바이트 JPG 및 후행 데이터가 있는 PNG의 보존·제외, 이미지 변조, 손상, 취소, 다중 ZIP 거부를 검사합니다. `.\build\Interaction.exe --associations`는 이미지 선택과 ZIP 고정, 부가 데이터 안내를 확인하며 결과 화면을 `build\repack2142-*.png`에 기록합니다.
 - `-Test`의 `tests\RepackTest.cs`는 ZIP·7Z 왕복, TAR 변환, 한글·빈 폴더·출처 유지, 단계별 취소·충돌·같은 길이의 변조·누락·암호·분할·중복·링크 거부와 원본 보존을 검사합니다. `tests\Render.cs`는 최소 폭의 두 레이아웃을 밝은 테마와 어두운 테마로 확인합니다. `.\build\Interaction.exe --associations`로 하위 폴더에서 전체 다시 압축, 형식과 수준 변경, 취소, 결과 열기를 확인합니다.
 - tests\Render.cs는 첫 화면, 새 압축, 파일 목록을 build 폴더에 PNG로 렌더링하고 검색을 확인합니다. 일반 ZIP을 만든 후 화면에 Rust 엔진 표시가 나오는지 확인합니다.
 - 대화상자 테스트는 데스크톱 세션에서 .\build\Interaction.exe로 따로 실행하세요. 도움말과 비밀번호 입력, 선택 풀기 위치 대화상자를 자동으로 열고 닫습니다.
@@ -91,7 +93,7 @@ Windows 실행기에서 Rust 1.101.0으로 `./build.ps1 -Test`를 실행하고, 
 
 ## 기본 앱과 더블클릭
 
-- 표시 버전은 2.14.1, 어셈블리는 2.14.1.0, Rust 패키지는 2.14.1입니다. 배포용 실행 파일만 MOAZIP_RELEASE를 정의합니다. 테스트 빌드는 기본적으로 파일 연결과 탐색기 메뉴 모두 build 아래의 [독립적인 임시 레지스트리 하이브](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regloadappkeyw)만 허용합니다. Windows 설정 실행과 기본 앱 조회는 테스트용 함수로 대체합니다.
+- 표시 버전은 2.14.2, 어셈블리는 2.14.2.0, Rust 패키지는 2.14.2입니다. 배포용 실행 파일만 MOAZIP_RELEASE를 정의합니다. 테스트 빌드는 기본적으로 파일 연결과 탐색기 메뉴 모두 build 아래의 [독립적인 임시 레지스트리 하이브](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regloadappkeyw)만 허용합니다. Windows 설정 실행과 기본 앱 조회는 테스트용 함수로 대체합니다.
 - src\Associations.cs에서 선택한 확장자의 ProgID와 OpenWithProgids, Capabilities를 등록합니다. 기본 앱은 설정용 파일 속성에서 사용자가 변경합니다. 보조 버튼을 누르면 [Windows 설정](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)을 엽니다. Windows 10은 기본 앱 페이지, Windows 11은 registeredAppUser를 사용합니다. 창 복귀와 새로 고침 시 AssocQueryString으로 실제 연결과 실행 경로를 다시 확인합니다.
 - Windows 10에서 보조 버튼을 누르면 src\DefaultNavigation.cs가 백그라운드 스레드에서 UI Automation으로 파일 형식별 목록을 탐색합니다. 설정 창의 포커스와 프로세스, 정확한 확장자와 해당 행의 버튼을 확인합니다. 최대 9초 동안만 새 동작을 요청하며 앱 선택과 확정은 사용자가 합니다. 자동 이동은 Windows가 제공하는 접근성 정보에 따라 제한될 수 있습니다.
 - tests\Icon.cs가 Formats.Extensions의 18개 형식에 맞춰 테스트 및 배포 폴더에 Associations\MoaZip-Default.*를 만듭니다. 배포 검사에서는 2.11.1부터 이 경로의 파일만 크기가 0이어야 합니다. 기존 배포본의 파일 목록과 새 배포본의 파일 목록을 따로 검사합니다.

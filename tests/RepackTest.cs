@@ -27,7 +27,85 @@ class RepackTest {
     static void CheckClean(string root) {
         Check(!Directory.EnumerateFileSystemEntries(root,".moa-*").Any(),"임시 항목 정리");
     }
+    static void ExtraZip(string root) {
+        string file=Path.Combine(root,"외부.zip"),failure=Path.Combine(root,"실패.zip");
+        foreach(string kind in new[]{"JPG","PNG"}) {
+            var prefix=RepackSample.Image(kind,fakeHeader:true);
+            Zip(file,"자료/한글.txt","빈 폴더/");
+            RepackSample.Wrap(file,prefix,kind=="JPG"?new byte[0]:new byte[]{11,22,33});
+            Archive.Mark(file,"3");
+            var before=File.ReadAllBytes(file);
+            var source=Archive.Open(file,new Job());
+            var layout=source.InspectRepack(new Job());
+            Check(layout.Image==kind && layout.Prefix==prefix.Length && layout.Tail==(kind=="JPG"?0:3),kind+" 경계");
+            foreach(string suffix in new[]{"유지.zip","제외.7z","제외.zip"}) {
+                bool keep=suffix=="유지.zip";
+                string target=Path.Combine(root,kind+suffix);
+                long size=source.Repack(target,9,new Job(),keepImage:keep,expected:layout);
+                var bytes=File.ReadAllBytes(target);
+                Check(bytes.Length==size && Archive.ReadZone(target)=="3" && before.SequenceEqual(File.ReadAllBytes(file)),"크기, 출처, 원본 보존");
+                var result=Archive.Open(target,new Job());
+                var after=result.InspectRepack(new Job());
+                Check(after.Prefix==(keep?prefix.Length:0) && after.Tail==0 && after.Image==(keep?kind:null),"새 압축 파일 경계");
+                if(keep)Check(bytes.Take(prefix.Length).SequenceEqual(prefix),"이미지 보존");
+                string outDir=result.Extract(target+" 검사",null,new Job());
+                Check(result.Items.Count==3 && Directory.Exists(Path.Combine(outDir,"빈 폴더")) &&
+                    File.ReadAllBytes(Path.Combine(outDir,@"자료\한글.txt")).Single()==7,"내부 항목");
+            }
+            Reject(()=>source.Repack(failure+".7z",9,new Job()),"ZIP");
+            Reject(()=>source.Repack(failure,9,new Job(),n=>{
+                if(n==4)using(var f=File.Open(Directory.GetFiles(root,".moa-*.zip").Single(),FileMode.Open,FileAccess.ReadWrite)) {
+                    f.Position=prefix.Length/2;f.WriteByte((byte)(prefix[prefix.Length/2]^1));
+                }
+            }),"이미지");
+            using(var cancel=new CancellationTokenSource()) {
+                Reject(()=>source.Repack(failure,9,new Job{Token=cancel.Token},n=>{if(n==4)cancel.Cancel();}));
+                Check(cancel.IsCancellationRequested,"결합 후 취소");
+            }
+            Check(!File.Exists(failure) && before.SequenceEqual(File.ReadAllBytes(file)),"실패·취소 시 원본 보존");
+            CheckClean(root);
+            var broken=(byte[])before.Clone();
+            int body=prefix.Length+30+BitConverter.ToUInt16(before,prefix.Length+26)+BitConverter.ToUInt16(before,prefix.Length+28);
+            broken[body]^=0xff;
+            File.WriteAllBytes(file,broken);
+            Reject(()=>Archive.Open(file,new Job()).Repack(failure,9,new Job()));
+            Check(!File.Exists(failure) && broken.SequenceEqual(File.ReadAllBytes(file)),"손상된 ZIP 거부");
+            CheckClean(root);
+            before[prefix.Length-1]^=1;
+            File.WriteAllBytes(file,before);
+            var changed=Archive.Open(file,new Job());
+            Check(changed.InspectRepack(new Job()).Image==null,"잘못된 이미지 끝");
+            Reject(()=>changed.Repack(failure,9,new Job(),expected:layout),"변경");
+            Console.WriteLine(kind+" "+prefix.Length+"바이트 · 보존, 제외 ZIP·7Z, 이미지 변조·손상 거부, 취소 통과");
+        }
+        foreach(int start in new[]{0,9,12}) {
+            Zip(file,"안녕");
+            RepackSample.Wrap(file,new byte[start],start==9?new byte[0]:new byte[]{1,2,3});
+            var source=Archive.Open(file,new Job());
+            var layout=source.InspectRepack(new Job());
+            Check(layout.Prefix==start && layout.Image==null && layout.Tail==(start==9?0:3),"일반 부가 데이터");
+            string target=Path.Combine(root,"제외"+start+".zip");
+            source.Repack(target,5,new Job());
+            Check(!Archive.Open(target,new Job()).InspectRepack(new Job()).Extra,"일반 부가 데이터 제외");
+        }
+        Zip(file,"첫째");
+        var first=File.ReadAllBytes(file);
+        Zip(file,"둘째");
+        RepackSample.Wrap(file,first);
+        Reject(()=>Archive.Open(file,new Job()).Repack(failure,1,new Job()));
+        Zip(file,"a");
+        RepackSample.Wrap(file,new byte[]{80,75,7,8});
+        Reject(()=>Archive.Open(file,new Job()).Repack(failure,1,new Job()));
+        string other=Path.Combine(root,"외부.7z");
+        Archive.Create(new[]{file},other,1,new Job());
+        RepackSample.Wrap(other,new byte[12]);
+        Reject(()=>Archive.Open(other,new Job()).Repack(failure,1,new Job()));
+        Check(!File.Exists(failure),"외부 데이터가 붙은 다른 형식 거부");
+        CheckClean(root);
+        Console.WriteLine("ZIP 앞뒤 부가 데이터 제외, 다중 ZIP·분할 표시·비ZIP 예외 거부 통과");
+    }
     static void Test(string root) {
+        ExtraZip(root);
         string zip=Path.Combine(root,"원본.zip"),dest=Path.Combine(root,"결과.7z");
         Zip(zip,"루트.txt","자료/한글/파일.dat","자료/빈 폴더/","비어 있음/");
         Archive.Mark(zip,"3");
@@ -117,16 +195,24 @@ class RepackTest {
         foreach(var names in new[]{new[]{"중복","중복"},new[]{"A","a"},new[]{"a","a/x"},new[]{"A/x","a/y"},new[]{"../위험"}}) {
             Zip(bad,names);
             Reject(()=>Archive.Open(bad,new Job()).Repack(failure,1,new Job()));
+            RepackSample.Wrap(bad,RepackSample.Image("PNG"));
+            Reject(()=>Archive.Open(bad,new Job()).Repack(failure,1,new Job()));
         }
         Zip(bad,"링크");
         using(var z=new ZipArchive(File.Open(bad,FileMode.Open,FileAccess.ReadWrite),ZipArchiveMode.Update))
             z.Entries[0].ExternalAttributes=(int)FileAttributes.ReparsePoint;
+        Reject(()=>Archive.Open(bad,new Job()).Repack(failure,1,new Job()));
+        RepackSample.Wrap(bad,RepackSample.Image("PNG"));
         Reject(()=>Archive.Open(bad,new Job()).Repack(failure,1,new Job()));
         foreach(var type in new[]{"zip","7z"}) {
             string locked=Path.Combine(root,"잠금."+type);
             Archive.Create(new[]{big},locked,1,new Job{Secret="test"});
             var enc=Archive.Open(locked,new Job{Secret="test"});
             Reject(()=>enc.Repack(failure,1,new Job()),"암호");
+            if(type=="zip") {
+                RepackSample.Wrap(locked,RepackSample.Image("PNG"));
+                Reject(()=>Archive.Open(locked,new Job{Secret="test"}).Repack(failure,1,new Job()),"암호");
+            }
         }
         var inner=source.OpenInside(new Entry{Relative="내부.zip"},before,new Job());
         Reject(()=>inner.Repack(failure,5,new Job()),"내부");

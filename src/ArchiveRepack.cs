@@ -7,9 +7,15 @@ using System.Security.Cryptography;
 using System.Threading;
 
 namespace Moa {
+    internal sealed class RepackLayout {
+        internal long Prefix,Tail;
+        internal string Image;
+        internal bool Extra {get{return Prefix!=0 || Tail!=0;}}
+    }
+
     public partial class Archive {
         const string SecretLimit="암호가 사라지는 것을 막기 위해 파일 이름이나 내용이 암호화된 압축 파일은 다시 압축할 수 없습니다.";
-        const string SpecialLimit="분할 파일이나 추가 데이터가 있는 특수 압축 파일은 다시 압축할 수 없습니다.";
+        const string SpecialLimit="분할 파일이나 특수 압축 파일은 다시 압축할 수 없습니다.";
         internal string RepackLimit {
             get {
                 if(embedded!=null)return "내부 압축 파일은 먼저 밖으로 꺼낸 뒤 다시 열어 주세요.";
@@ -38,29 +44,89 @@ namespace Moa {
         static object ArchiveField(IReader reader,uint id) {
             Prop value;reader.ArchiveProperty(id,out value);return value.Take();
         }
+        static bool Signature(Stream file,long offset,params byte[] signature) {
+            file.Position=offset;
+            foreach(byte b in signature)if(file.ReadByte()!=b)return false;
+            return true;
+        }
+        // The ZIP handler defines the base and physical extent. Never search image bytes for "PK".
+        RepackLayout ReadRepackLayout(IReader r,Stream file) {
+            if(protectedHeader)throw new IOException(SecretLimit);
+            long offset=(long?)ArchiveField(r,36)??0;
+            long size=(long?)ArchiveField(r,44)??(format==1?-1:Length);
+            if((bool?)ArchiveField(r,35)==true || ((long?)ArchiveField(r,39)??1)>1 ||
+                ((long?)ArchiveField(r,72)??0)!=0 || ((long?)ArchiveField(r,88)??0)!=0 ||
+                offset<0 || size<=0 || size>Length-offset)
+                throw new InvalidDataException(SpecialLimit);
+            var layout=new RepackLayout{Prefix=offset,Tail=Length-offset-size};
+            if(!layout.Extra)return layout;
+            if(format!=1 || !Path.GetExtension(FileName).Equals(".zip",StringComparison.OrdinalIgnoreCase) ||
+                !Signature(file,offset,0x50,0x4b,3,4) ||
+                (offset!=0 && (Signature(file,0,0x50,0x4b,7,8) || Signature(file,0,0x50,0x4b,3,4))) ||
+                (layout.Tail!=0 && Signature(file,offset+size,0x50,0x4b,3,4)))
+                throw new InvalidDataException(SpecialLimit);
+            if(offset>0) {
+                if(offset>=5 && Signature(file,0,0xff,0xd8,0xff) && Signature(file,offset-2,0xff,0xd9))
+                    layout.Image="JPG";
+                else if(offset>=45 && Signature(file,0,137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82) &&
+                    Signature(file,offset-12,0,0,0,0,73,69,78,68,174,66,96,130))
+                    layout.Image="PNG";
+            }
+            return layout;
+        }
+        Archive RepackReader() {
+            return new Archive(FileName){format=UsesRust?1:format,Names=Names,Length=Length,stamp=stamp};
+        }
+        internal RepackLayout InspectRepack(Job job) {
+            string limit=RepackLimit;
+            if(limit!="")throw new IOException(limit);
+            if(Names==null)return new RepackLayout();
+            var source=RepackReader();
+            RepackLayout layout=null;
+            using(var file=File.OpenRead(FileName))
+                source.WithReader(job,r=>layout=source.ReadRepackLayout(r,file));
+            return layout;
+        }
         // Inspect volume and special record flags even when the ZIP listing came from Rust.
-        void CheckRepackSource(Job job) {
-            var source=new Archive(FileName){format=UsesRust?1:format,Names=Names,Length=Length,stamp=stamp};
-            source.WithReader(job,r=>{
-                uint count;r.Count(out count);
-                if(source.protectedHeader)throw new IOException(SecretLimit);
-                if(count!=Items.Count || (bool?)ArchiveField(r,35)==true || ((long?)ArchiveField(r,39)??1)>1 ||
-                    ((long?)ArchiveField(r,36)??0)!=0 || ((long?)ArchiveField(r,44)??Length)!=Length ||
-                    ((long?)ArchiveField(r,72)??0)!=0 || ((long?)ArchiveField(r,88)??0)!=0)
-                    throw new InvalidDataException(SpecialLimit);
-                for(uint i=0;i<count;i++) {
-                    job.Token.ThrowIfCancellationRequested();
-                    Entry item=Items[(int)i],current=source.ReadEntry(r,i);
-                    if(current.Encrypted)throw new IOException(SecretLimit);
-                    long kind=((long?)Field(r,i,53)??0)&0xF000;
-                    if((bool?)Field(r,i,16)==true || (bool?)Field(r,i,17)==true || (bool?)Field(r,i,21)==true ||
-                        Field(r,i,95)!=null || (kind!=0 && kind!=(item.Folder?0x4000:0x8000)) ||
-                        String.IsNullOrEmpty((string)Field(r,i,3)))throw new InvalidDataException(SpecialLimit);
-                    if(item.Id!=i || item.Relative!=current.Relative || item.Folder!=current.Folder ||
-                        (item.Folder?item.Size>0:item.Size!=current.Size || item.Crc!=current.Crc))
-                        throw new InvalidDataException("원본의 항목 정보를 다시 확인할 수 없습니다.\n"+item.Relative);
-                }
-            });
+        void CheckRepackSource(IReader r,Job job) {
+            uint count;r.Count(out count);
+            if(count!=Items.Count)throw new InvalidDataException(SpecialLimit);
+            for(uint i=0;i<count;i++) {
+                job.Token.ThrowIfCancellationRequested();
+                Entry item=Items[(int)i],current=ReadEntry(r,i);
+                if(current.Encrypted)throw new IOException(SecretLimit);
+                long kind=((long?)Field(r,i,53)??0)&0xF000;
+                if((bool?)Field(r,i,16)==true || (bool?)Field(r,i,17)==true || (bool?)Field(r,i,21)==true ||
+                    Field(r,i,95)!=null || (kind!=0 && kind!=(item.Folder?0x4000:0x8000)) ||
+                    String.IsNullOrEmpty((string)Field(r,i,3)))throw new InvalidDataException(SpecialLimit);
+                if(item.Id!=i || item.Relative!=current.Relative || item.Folder!=current.Folder ||
+                    (item.Folder?item.Size>0 || current.Size>0:item.Size!=current.Size || item.Crc!=current.Crc) ||
+                    (Names!=null && item.Packed!=current.Packed))
+                    throw new InvalidDataException("원본의 항목 정보를 다시 확인할 수 없습니다.\n"+item.Relative);
+            }
+        }
+        static void CopyBytes(Stream input,Stream output,long length,CancellationToken token) {
+            var buffer=new byte[131072];
+            input.Position=0;
+            while(length>0) {
+                token.ThrowIfCancellationRequested();
+                int n=input.Read(buffer,0,(int)Math.Min(length,buffer.Length));
+                if(n==0)throw new EndOfStreamException();
+                output.Write(buffer,0,n);
+                length-=n;
+            }
+        }
+        static void VerifyImage(Stream original,Stream result,long length,CancellationToken token) {
+            original.Position=result.Position=0;
+            var a=new byte[131072];
+            var b=new byte[a.Length];
+            while(length>0) {
+                token.ThrowIfCancellationRequested();
+                int n=original.Read(a,0,(int)Math.Min(length,a.Length));
+                if(n==0 || result.Read(b,0,n)!=n)throw new EndOfStreamException();
+                for(int i=0;i<n;i++)if(a[i]!=b[i])throw new InvalidDataException("다시 붙인 이미지가 원본과 다릅니다.");
+                length-=n;
+            }
         }
         // Include directories implied by paths. A file cannot also serve as a parent.
         Dictionary<string,Entry> RepackTree(CancellationToken token) {
@@ -114,7 +180,7 @@ namespace Moa {
             }
             return hashes;
         }
-        void VerifyRepack(Dictionary<string,Entry> tree,Dictionary<string,byte[]> hashes,Job job) {
+        void VerifyRepack(Dictionary<string,Entry> tree,Dictionary<string,byte[]> hashes,Job job,Stream locked,long prefix) {
             if(Items.Count!=tree.Count)throw new InvalidDataException("다시 압축한 파일의 항목 수가 다릅니다.");
             var seen=new HashSet<string>(StringComparer.Ordinal);
             foreach(var item in Items) {
@@ -132,6 +198,12 @@ namespace Moa {
             WithReader(job,r=>{
                 uint count;r.Count(out count);
                 if(count!=Items.Count)throw new InvalidDataException("다시 압축한 파일의 목록을 확인할 수 없습니다.");
+                if(format==1) {
+                    var layout=ReadRepackLayout(r,locked);
+                    if(layout.Prefix!=prefix || layout.Tail!=0)
+                        throw new InvalidDataException("새 ZIP의 시작 위치 또는 크기가 다릅니다.");
+                    CheckRepackSource(r,job);
+                }
                 using(var verify=new RepackVerifier{Token=job.Token,Meter=job.Meter,Report=job.Report,Items=Items,Hashes=hashes}) {
                     int hr=r.Extract(Expand(null),count,0,verify);
                     verify.Check(hr,"다시 압축한 파일의 무결성 검사에 실패했습니다.");
@@ -142,7 +214,7 @@ namespace Moa {
         }
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
         static extern bool CreateDirectory(string path,IntPtr security);
-        internal long Repack(string dest,int level,Job job,Action<int> phase=null) {
+        internal long Repack(string dest,int level,Job job,Action<int> phase=null,bool keepImage=true,RepackLayout expected=null) {
             job.Token.ThrowIfCancellationRequested();
             string limit=RepackLimit;
             if(limit!="")throw new IOException(limit);
@@ -166,24 +238,51 @@ namespace Moa {
                 if(guard.Length!=Length || File.GetLastWriteTimeUtc(FileName)!=stamp)throw new IOException("원본이 변경되었습니다. 다시 열어 주세요.");
                 string zone=ReadZone(FileName);
                 var tree=RepackTree(task.Token);
-                CheckRepackSource(task);
-                if(!CreateDirectory(work,IntPtr.Zero))throw new IOException("임시 작업 폴더를 만들 수 없습니다.");
-                staged=true;
-                step(1);
-                string root=Extract(Path.Combine(work,"data"),null,task);
+                var source=RepackReader();
+                long prefix=0;
+                string root=null;
+                source.WithReader(task,r=>{
+                    var layout=source.ReadRepackLayout(r,guard);
+                    if((expected!=null && (layout.Image!=expected.Image || layout.Prefix!=expected.Prefix || layout.Tail!=expected.Tail)) ||
+                       (layout.Image!=null && !sourceIdentity.Same(guard.SafeFileHandle)))
+                        throw new IOException("원본이 변경되었습니다. 다시 열어 주세요.");
+                    if(keepImage && layout.Image!=null) {
+                        if(!dest.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))
+                            throw new IOException("이미지를 다시 붙이려면 ZIP 형식을 선택해 주세요.");
+                        prefix=layout.Prefix;
+                    }
+                    CheckRepackSource(r,task);
+                    if(!CreateDirectory(work,IntPtr.Zero))throw new IOException("임시 작업 폴더를 만들 수 없습니다.");
+                    staged=true;
+                    step(1);
+                    // Use the exact reader that established the ZIP boundaries and validated its entries.
+                    if(layout.Extra)root=Extract(Path.Combine(work,"data"),null,task,ExtractMode.Folder,verifiedReader:r);
+                });
+                if(root==null)root=Extract(Path.Combine(work,"data"),null,task);
                 step(2);
                 var hashes=HashFiles(root,tree,task);
                 step(3);
-                Create(Directory.EnumerateFileSystemEntries(root),output,level,task);
-                created=true;
+                string compressed=prefix==0?output:Path.Combine(work,"data.zip");
+                Create(Directory.EnumerateFileSystemEntries(root),compressed,level,task);
+                if(prefix==0)created=true;
+                else {
+                    NoLink(compressed);
+                    using(var zip=File.OpenRead(compressed))
+                    using(var combined=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                        created=true;
+                        CopyBytes(guard,combined,prefix,task.Token);
+                        CopyBytes(zip,combined,zip.Length,task.Token);
+                    }
+                }
                 Directory.Delete(work,true);staged=false;
                 step(4);
                 NoLink(output);
                 if(zone!=null)Mark(output,zone);
                 long length;
                 using(var locked=File.OpenRead(output)) {
+                    if(prefix!=0)VerifyImage(guard,locked,prefix,task.Token);
                     var result=Open(output,task);
-                    result.VerifyRepack(tree,hashes,task);
+                    result.VerifyRepack(tree,hashes,task,locked,prefix);
                     length=locked.Length;
                     RepackTarget(dest);
                 }

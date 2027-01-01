@@ -343,8 +343,26 @@ class Interaction {
         if(calls!=3)throw new Exception("준비 중 창 닫기");
         Console.WriteLine("EXE 확인, 기본 취소, 준비 중 취소와 종료, Windows 취소 및 시작 실패, 전체 구조와 작업 경로, 중복 방지, 종료 정리 통과");
     }
+    static void RepackSettings(Button button,Action<StackPanel> handle,bool cancel=false) {
+        var owner=Window.GetWindow(button);
+        bool responded=false;
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(30)};
+        timer.Tick+=delegate {
+            var dialog=owner.OwnedWindows.OfType<Window>().SingleOrDefault(d=>d.IsVisible);
+            if(dialog==null)return;
+            timer.Stop();
+            var scroll=dialog.Content as ScrollViewer;
+            var body=(StackPanel)(scroll==null?dialog.Content:scroll.Content);
+            handle(body);
+            if(cancel)dialog.DialogResult=false;
+            else Click(body.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Last());
+            responded=true;
+        };
+        timer.Start();Click(button);Wait(()=>responded);
+    }
     static void RepackInteraction(App app,string root) {
         var w=app.Window;
+        app.TestError=message=>{throw new Exception("다시 압축 오류 · "+message);};
         var table=(DataGrid)w.FindName("List");
         var original=app.appearance.Copy();
         string folder=Directory.CreateDirectory(Path.Combine(root,"다시 압축 시험")).FullName;
@@ -367,9 +385,9 @@ class Interaction {
             var button=(Button)w.FindName(classic?"BarRepack":"Repack");
             string target=Path.Combine(folder,classic?"사진 모음 (다시 압축) (2).7z":"사진 모음 (다시 압축).zip");
             string mode=classic?"dark":"light";
-            NextDialog(b=>{},true);Click(button);
+            RepackSettings(button,b=>{},true);
             if(File.Exists(target))throw new Exception("취소 후 파일 생성");
-            NextDialog(b=>{
+            RepackSettings(button,b=>{
                 var options=b.Children.OfType<Grid>().Single().Children.OfType<StackPanel>()
                     .SelectMany(s=>s.Children.OfType<ComboBox>()).ToArray();
                 var name=b.Children.OfType<DockPanel>().Last().Children.OfType<TextBox>().Single();
@@ -391,15 +409,68 @@ class Interaction {
                 if(classic)Click(panel.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Last());
                 else dialog.DialogResult=false;
             };
-            Click(button);timer.Start();
+            timer.Start();
             Wait(()=>responded && ((Border)w.FindName("Shade")).Visibility==Visibility.Collapsed);
             if(classic)Wait(()=>w.Title.Contains(Path.GetFileName(target)));
             if(Archive.Open(target,new Job()).Items.Count!=3 || File.ReadAllText(taken)!="기존 파일" || !File.ReadAllBytes(zip).SequenceEqual(before))
                 throw new Exception("전체 다시 압축 결과 또는 원본 보존");
         }
+        foreach(string kind in new[]{"JPG","PNG","기타"}) {
+            app.Switch(0);
+            bool keep=kind=="JPG";
+            app.appearance.Mode=keep?ColorMode.Dark:ColorMode.Light;
+            app.appearance.Apply(w);
+            string input=Path.Combine(folder,kind+".zip");
+            File.Copy(zip,input);
+            RepackSample.Wrap(input,kind=="기타"?new byte[13]:RepackSample.Image(kind),
+                kind=="JPG"?new byte[0]:new byte[]{1,2});
+            var originalBytes=File.ReadAllBytes(input);
+            app.Open(input);Wait(()=>table.Items.Count==2 && w.Title.Contains(Path.GetFileName(input)));
+            string target=Path.Combine(folder,kind+" (다시 압축)"+(keep?".zip":".7z"));
+            RepackSettings((Button)w.FindName("BarRepack"),b=>{
+                var choices=b.Children.OfType<StackPanel>().SelectMany(p=>p.Children.OfType<RadioButton>()).ToArray();
+                var options=b.Children.OfType<Grid>().Single().Children.OfType<StackPanel>()
+                    .SelectMany(s=>s.Children.OfType<ComboBox>()).ToArray();
+                var text=String.Join(" ",b.Children.OfType<TextBlock>().Select(t=>t.Text));
+                if(kind=="기타") {
+                    if(choices.Length!=0 || !text.Contains("부가 데이터") || options[0].SelectedIndex!=0)
+                        throw new Exception("부가 데이터 제외 안내");
+                    return;
+                }
+                if(choices.Length!=2 || choices[0].IsChecked!=true || options[0].IsEnabled || options[0].SelectedIndex!=1 ||
+                    options[1].SelectedIndex!=3 || !text.Contains(kind+" 이미지") || !text.Contains(Entry.Bytes(RepackSample.Image(kind).Length)))
+                    throw new Exception("이미지 종류·크기·기본값");
+                choices[1].IsChecked=true;
+                if(!options[0].IsEnabled)throw new Exception("이미지 제외 시 압축 형식 선택");
+                options[0].SelectedIndex=0;
+                if(keep) {
+                    choices[0].IsChecked=true;
+                    if(options[0].IsEnabled || options[0].SelectedIndex!=1)throw new Exception("다시 붙이기 ZIP 고정");
+                }
+                Picture(b,"repack2142-settings-"+kind);
+            });
+            bool responded=false;
+            var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
+            timer.Tick+=delegate {
+                var dialog=w.OwnedWindows.OfType<Window>().FirstOrDefault(d=>d.IsVisible && d.Content is StackPanel);
+                if(dialog==null)return;
+                timer.Stop();
+                var panel=(StackPanel)dialog.Content;
+                var text=String.Join(" ",panel.Children.OfType<TextBlock>().Select(t=>t.Text));
+                if(!text.Contains(keep?"다시 붙이고":"제외했습니다") || !text.Contains("원본 전체") ||
+                    (kind=="PNG" && !text.Contains("뒤의 부가 데이터")))throw new Exception("결과 안내");
+                Picture(panel,"repack2142-result-"+kind);
+                dialog.DialogResult=false;responded=true;
+            };
+            timer.Start();Wait(()=>responded);
+            var result=Archive.Open(target,new Job());
+            if(result.Items.Count!=3 || result.InspectRepack(new Job()).Image!=(keep?kind:null) ||
+                !File.ReadAllBytes(input).SequenceEqual(originalBytes))throw new Exception("이미지 처리 및 원본 보존");
+        }
         app.Switch(0);
+        app.TestError=null;
         app.appearance=original;original.Apply(w);app.ApplyFileLayout();
-        Console.WriteLine("다시 압축 두 화면, 기본값, 형식·수준 선택, 취소, 하위 폴더에서 전체 처리, 결과 열기 통과");
+        Console.WriteLine("다시 압축 두 화면, 기본값, 형식·수준 선택, 취소, 전체 처리, 결과 열기, JPG·PNG 보존 선택 및 부가 데이터 안내 통과");
     }
     static void EditInteraction(App app,string root) {
         var w=app.Window;
