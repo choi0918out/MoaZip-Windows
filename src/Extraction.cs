@@ -34,7 +34,7 @@ namespace Moa {
             try {
                 Archive.CheckParents(directory);
                 Process.Start(new ProcessStartInfo{FileName=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),Arguments="\""+directory+"\"",UseShellExecute=false});
-            } catch(Exception ex){Error("압축을 풀었지만 폴더를 열 수 없습니다.\n"+ex.Message);}
+            } catch(Exception ex){Error("저장한 폴더를 열 수 없습니다.\n"+ex.Message);}
         }
         void CompletedExtraction(string result,OutputPlan plan,bool open,bool notify) {
             string message=plan.Summary.Length==0?"압축 풀기 완료":"압축 풀기 완료   ·   "+plan.Summary;

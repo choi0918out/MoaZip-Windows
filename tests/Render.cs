@@ -100,6 +100,16 @@ class Render {
                 !File.Exists(Path.Combine(output,@"기획\디자인\원본\로고.svg")) || Directory.Exists(Path.Combine(output,"문서")))
                 throw new Exception("Selected folder extraction");
             Save(app,"root22");
+            foreach(var mode in new[]{ColorMode.Light,ColorMode.Dark}) {
+                new Theme{Mode=mode}.Apply(w);
+                Save(app,mode==ColorMode.Light?"repack-list-light":"repack-list-dark",true);
+                var repack=(Button)w.FindName("Repack");
+                var search=(TextBox)w.FindName("Query");
+                if(repack.ActualWidth<83 || repack.TranslatePoint(new Point(repack.ActualWidth,0),w.Content as UIElement).X>=
+                    search.TranslatePoint(new Point(0,0),w.Content as UIElement).X)
+                    throw new Exception("다시 압축 버튼 공간 부족");
+            }
+            app.appearance.Apply(w);
             app.OpenRow(find("빈 폴더"));
             if(table.Items.Count!=0 || ((TextBlock)w.FindName("Empty")).Text!="빈 폴더입니다.")throw new Exception("Empty folder");
             click("UpFolder");
@@ -245,6 +255,12 @@ class Render {
                doc.SizeInBytes!=doc.Size.ToString("N0") || entryByName("사진").SizeInBytes!="" ||
                ((ListBoxItem)tree.ItemContainerGenerator.ContainerFromIndex(1)).ActualHeight!=23)
                 throw new Exception("Compact tree and file rows");
+            foreach(var mode in new[]{ColorMode.Light,ColorMode.Dark}) {
+                new Theme{Mode=mode,Layout=1}.Apply(w);
+                Save(app,mode==ColorMode.Light?"repack-bar-light":"repack-bar-dark",true);
+                var repack=(Button)w.FindName("BarRepack");
+                if(!repack.IsEnabled || repack.ActualWidth<52)throw new Exception("다시 압축 도구 공간 부족");
+            }
             app.appearance.Density=0;app.appearance.Apply(w);
             if(table.RowHeight!=20)throw new Exception("Explorer spacing");
             app.appearance.Density=1;app.appearance.Apply(w);

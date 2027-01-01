@@ -18,11 +18,11 @@ namespace Moa {
             On("ArchiveHome",GoHome);
             On("BackOutside",ReturnOutside);
             On("BarColumns",()=>ColumnMenu().IsOpen=true);
-            foreach(string action in new[]{"Open","All","New","EditAdd","EditDelete","Selected","Test","PreviewItem","ViewMode","CodePage","ClearQuery"}) {
+            foreach(string action in new[]{"Open","All","New","Repack","EditAdd","EditDelete","Selected","Test","PreviewItem","ViewMode","CodePage","ClearQuery"}) {
                 string name=action;
                 On("Bar"+name,()=>InvokeAction(name));
             }
-            AddArchiveMenu("파일(F)","열기|Open","새로 압축|New","전체 풀기|All","선택 풀기|Selected","알아서 풀기|Smart","처음 화면|Home");
+            AddArchiveMenu("파일(F)","열기|Open","새로 압축|New","다시 압축…|Repack","전체 풀기|All","선택 풀기|Selected","알아서 풀기|Smart","처음 화면|Home");
             AddArchiveMenu("편집(E)","파일 추가…|EditAdd","폴더 추가…|EditFolder","선택 삭제|EditDelete","모두 선택|select","선택 해제|clear","선택 반전|invert");
             AddArchiveMenu("찾기(I)","파일 검색|search","검색 지우기|ClearQuery");
             AddArchiveMenu("설정(S)","환경 설정|Preferences","기본 앱 설정|defaults","성능 설정|Performance","탐색기 연동|Explorer");

@@ -282,21 +282,28 @@
       <GradientStop Color="#398ED8" Offset="0"/><GradientStop Color="#096AC6" Offset="1"/>
      </LinearGradientBrush></Grid.Background>
      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-     <UniformGrid Rows="1" Columns="11" Margin="3,0,0,0" MaxWidth="880">
-      <Button Style="{StaticResource ArchiveTool}" Name="BarOpen" Tag="&#xE8E5;" Content="열기" ToolTip="압축 파일 열기  Ctrl+O"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarAll" Tag="&#xE896;" Content="풀기" ToolTip="전체 풀기" IsEnabled="{Binding IsEnabled,ElementName=All}"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarNew" Tag="&#xE8F4;" Content="새로 압축" ToolTip="새로 압축  Ctrl+N"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarEditAdd" Tag="&#xE710;" Content="파일 추가" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding ToolTip,ElementName=EditAdd}" IsEnabled="{Binding IsEnabled,ElementName=EditAdd}"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarEditDelete" Tag="&#xE74D;" Content="파일 삭제" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding ToolTip,ElementName=EditDelete}" IsEnabled="{Binding IsEnabled,ElementName=EditDelete}"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarSelected" Tag="&#xE8B6;" Content="선택 풀기" ToolTip="선택한 항목만 풀기" IsEnabled="{Binding IsEnabled,ElementName=Selected}"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarTest" Tag="&#xE945;" Content="테스트" ToolTip="무결성 검사"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarPreviewItem" Tag="&#xE7B3;" Content="미리보기" IsEnabled="{Binding IsEnabled,ElementName=PreviewItem}" ToolTip="{Binding ToolTip,ElementName=PreviewItem}" ToolTipService.ShowOnDisabled="True"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarViewMode" Tag="{Binding Text,ElementName=ViewIcon}" Content="{Binding Text,ElementName=ViewLabel}"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarColumns" Tag="&#xE8FD;" Content="열 설정" ToolTip="이 창에서 표시할 열 선택"/>
-      <Button Style="{StaticResource ArchiveTool}" Name="BarCodePage" Tag="&#xE774;" Content="코드페이지" IsEnabled="{Binding IsEnabled,ElementName=CodePage}" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding Text,ElementName=EncodingText}"/>
-     </UniformGrid>
+     <Grid Margin="3,0,0,0" MaxWidth="960">
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width=".7*"/><ColumnDefinition Width=".7*"/>
+       <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+       <ColumnDefinition Width=".8*"/><ColumnDefinition Width=".95*"/><ColumnDefinition/>
+       <ColumnDefinition Width=".85*"/><ColumnDefinition Width=".8*"/>
+      </Grid.ColumnDefinitions>
+      <Button Grid.Column="0" Style="{StaticResource ArchiveTool}" Name="BarOpen" Tag="&#xE8E5;" Content="열기" ToolTip="압축 파일 열기  Ctrl+O"/>
+      <Button Grid.Column="1" Style="{StaticResource ArchiveTool}" Name="BarAll" Tag="&#xE896;" Content="풀기" ToolTip="전체 풀기" IsEnabled="{Binding IsEnabled,ElementName=All}"/>
+      <Button Grid.Column="2" Style="{StaticResource ArchiveTool}" Name="BarNew" Tag="&#xE8F4;" Content="새로 압축" ToolTip="새로 압축  Ctrl+N"/>
+      <Button Grid.Column="3" Style="{StaticResource ArchiveTool}" Name="BarRepack" Tag="&#xE72C;" Content="다시 압축" ToolTip="{Binding ToolTip,ElementName=Repack}"/>
+      <Button Grid.Column="4" Style="{StaticResource ArchiveTool}" Name="BarEditAdd" Tag="&#xE710;" Content="파일 추가" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding ToolTip,ElementName=EditAdd}" IsEnabled="{Binding IsEnabled,ElementName=EditAdd}"/>
+      <Button Grid.Column="5" Style="{StaticResource ArchiveTool}" Name="BarEditDelete" Tag="&#xE74D;" Content="파일 삭제" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding ToolTip,ElementName=EditDelete}" IsEnabled="{Binding IsEnabled,ElementName=EditDelete}"/>
+      <Button Grid.Column="6" Style="{StaticResource ArchiveTool}" Name="BarSelected" Tag="&#xE8B6;" Content="선택 풀기" ToolTip="선택한 항목만 풀기" IsEnabled="{Binding IsEnabled,ElementName=Selected}"/>
+      <Button Grid.Column="7" Style="{StaticResource ArchiveTool}" Name="BarTest" Tag="&#xE945;" Content="테스트" ToolTip="무결성 검사"/>
+      <Button Grid.Column="8" Style="{StaticResource ArchiveTool}" Name="BarPreviewItem" Tag="&#xE7B3;" Content="미리보기" IsEnabled="{Binding IsEnabled,ElementName=PreviewItem}" ToolTip="{Binding ToolTip,ElementName=PreviewItem}" ToolTipService.ShowOnDisabled="True"/>
+      <Button Grid.Column="9" Style="{StaticResource ArchiveTool}" Name="BarViewMode" Tag="{Binding Text,ElementName=ViewIcon}" Content="{Binding Text,ElementName=ViewLabel}"/>
+      <Button Grid.Column="10" Style="{StaticResource ArchiveTool}" Name="BarColumns" Tag="&#xE8FD;" Content="열 설정" ToolTip="이 창에서 표시할 열 선택"/>
+      <Button Grid.Column="11" Style="{StaticResource ArchiveTool}" Name="BarCodePage" Tag="&#xE774;" Content="인코딩" IsEnabled="{Binding IsEnabled,ElementName=CodePage}" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding Text,ElementName=EncodingText}"/>
+     </Grid>
      <Border Grid.Column="1" Background="{DynamicResource Surface}" CornerRadius="4" Margin="10,0,14,0" Height="30" MaxWidth="216" HorizontalAlignment="Right">
-      <DockPanel Margin="8,0,3,0" Width="145">
+      <DockPanel Margin="8,0,3,0" Width="124">
        <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,5,0"/>
        <Button DockPanel.Dock="Right" Name="BarClearQuery" Style="{StaticResource Bare}" Width="23" Height="23" Padding="0" Visibility="{Binding Visibility,ElementName=ClearQuery}" ToolTip="검색 지우기" FontFamily="Segoe MDL2 Assets" Content="&#xE711;"/>
        <Grid>
@@ -477,19 +484,20 @@
      </DockPanel>
      <Grid Name="FileCommands" Grid.Row="1" Margin="0,0,0,12">
       <DockPanel Name="ReadBar" LastChildFill="False">
-       <Border DockPanel.Dock="Right" CornerRadius="8" Background="{DynamicResource Surface}" BorderThickness="1" BorderBrush="{DynamicResource Line}" Width="218">
+       <Border DockPanel.Dock="Right" CornerRadius="8" Background="{DynamicResource Surface}" BorderThickness="1" BorderBrush="{DynamicResource Line}" Width="178">
         <DockPanel Margin="12,0,4,0"><TextBlock Text="&#xE721;" Style="{StaticResource Icon}" Foreground="{DynamicResource Muted}"/>
          <Button Name="ClearQuery" DockPanel.Dock="Right" Style="{StaticResource Bare}" Width="27" Height="28" Padding="0" ToolTip="검색 지우기  Esc" AutomationProperties.Name="검색 지우기" Visibility="Collapsed">
           <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE711;" FontSize="11"/>
          </Button>
-         <Grid><TextBlock Name="Hint" Text="압축 파일 전체 검색" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
+         <Grid><TextBlock Name="Hint" Text="압축 파일 검색" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" IsHitTestVisible="False"/>
           <TextBox Name="Query" Background="Transparent" BorderThickness="0" Padding="0" ToolTip="Ctrl+F"/></Grid>
         </DockPanel>
        </Border>
-       <Button Name="All" ToolTip="현재 폴더나 검색 결과와 관계없이 압축 파일 전체를 풉니다." Style="{StaticResource Primary}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE896;"/><TextBlock Text="전체 풀기"/></StackPanel></Button>
+       <Button Name="All" Padding="11,0" ToolTip="현재 폴더나 검색 결과와 관계없이 압축 파일 전체를 풉니다." Style="{StaticResource Primary}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE896;"/><TextBlock Text="전체 풀기"/></StackPanel></Button>
        <Button Name="Smart" Content="알아서 풀기" Margin="8,0,0,0" ToolTip="압축 파일 옆에 전체를 풉니다. 최상위 항목이 여러 개일 때만 새 폴더를 만듭니다."/>
-       <Button Name="Selected" ToolTip="선택한 항목을 원래 경로대로 풉니다. 목록에서 탐색기로 끌어 놓으면 선택한 항목만 바로 풉니다." Content="선택 풀기" Margin="8,0" IsEnabled="False"/>
-       <Button Name="Test"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE73E;"/><TextBlock Text="무결성 검사"/></StackPanel></Button>
+       <Button Name="Selected" Padding="11,0" ToolTip="선택한 항목을 원래 경로대로 풉니다. 목록에서 탐색기로 끌어 놓으면 선택한 항목만 바로 풉니다." Content="선택 풀기" Margin="8,0" IsEnabled="False"/>
+       <Button Name="Test" Padding="11,0"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE73E;"/><TextBlock Text="무결성 검사"/></StackPanel></Button>
+       <Button Name="Repack" Content="다시 압축" Margin="8,0,0,0" Padding="11,0" ToolTip="선택이나 검색과 관계없이 전체 내용을 새 7Z 또는 ZIP에 저장합니다."/>
       </DockPanel>
       <StackPanel Name="WriteBar" Orientation="Horizontal">
        <Button Name="Files"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE710;"/><TextBlock Text="파일 추가"/></StackPanel></Button>

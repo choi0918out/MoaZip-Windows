@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
-$version = '2.12.0'
+$version = '2.13.0'
 $dist = "dist\$version\MoaZip"
 $package = "dist\MoaZip-$version-win-x64.zip"
 New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
@@ -18,9 +18,9 @@ foreach($name in $files.Keys) {
 }
 $flags = @('/nologo','/platform:x64','/codepage:65001','/optimize+','/warnaserror+','/r:System.Security.dll')
 $wpf = @("/r:$net\WPF\PresentationCore.dll","/r:$net\WPF\PresentationFramework.dll","/r:$net\WPF\WindowsBase.dll","/r:System.Drawing.dll","/r:System.Windows.Forms.dll","/r:System.Xaml.dll","/r:Microsoft.CSharp.dll","/r:$net\WPF\UIAutomationClient.dll","/r:$net\WPF\UIAutomationTypes.dll")
-$core = @('src\SevenZip.cs','src\Archive.cs','src\ArchiveEdit.cs','src\OutputPlan.cs','src\Volumes.cs','src\RustZip.cs','src\ZipNames.cs','src\Performance.cs','src\Storage.cs','src\Transfer.cs')
+$core = @('src\SevenZip.cs','src\Archive.cs','src\ArchiveEdit.cs','src\ArchiveRepack.cs','src\OutputPlan.cs','src\Volumes.cs','src\RustZip.cs','src\ZipNames.cs','src\Performance.cs','src\Storage.cs','src\Transfer.cs')
 $updates = @('/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll','/r:System.IO.Compression.dll','src\Releases.cs','src\UpdateFiles.cs','src\UpdateHelper.cs','src\Updates.cs')
-$app = $core + $updates + @('src\App.cs','src\Navigation.cs','src\FileView.cs','src\DragOut.cs','src\DropLocation.cs','src\ArchiveBar.cs','src\Editing.cs','src\Preview.cs','src\Theme.cs','src\Preferences.cs','src\OperationDefaults.cs','src\Extraction.cs','/resource:src\Preferences.xaml,Preferences.xaml','src\Batch.cs','src\Associations.cs','src\DefaultNavigation.cs','src\Formats.cs','src\Explorer.cs','src\ExplorerDialog.cs','src\Dialogs.cs','src\Vault.cs','src\VaultDialogs.cs')
+$app = $core + $updates + @('src\App.cs','src\Navigation.cs','src\FileView.cs','src\DragOut.cs','src\DropLocation.cs','src\ArchiveBar.cs','src\Editing.cs','src\Repack.cs','src\Preview.cs','src\Theme.cs','src\Preferences.cs','src\OperationDefaults.cs','src\Extraction.cs','/resource:src\Preferences.xaml,Preferences.xaml','src\Batch.cs','src\Associations.cs','src\DefaultNavigation.cs','src\Formats.cs','src\Explorer.cs','src\ExplorerDialog.cs','src\Dialogs.cs','src\Vault.cs','src\VaultDialogs.cs')
 function Assert-ProcessExit {
     if ($LASTEXITCODE -ne 0) {throw "Process failed with exit code $LASTEXITCODE"}
 }
@@ -72,6 +72,10 @@ if ($Test) {
     & $compiler @flags /out:build\EditTest.exe /r:System.IO.Compression.dll @core tests\EditTest.cs
     Assert-ProcessExit
     & .\build\EditTest.exe
+    Assert-ProcessExit
+    & $compiler @flags /out:build\RepackTest.exe /r:System.IO.Compression.dll @core tests\RepackTest.cs
+    Assert-ProcessExit
+    & .\build\RepackTest.exe
     Assert-ProcessExit
     & $compiler @flags /out:build\EncodingTest.exe /r:System.IO.Compression.dll @core tests\EncodingTest.cs
     Assert-ProcessExit
@@ -125,7 +129,7 @@ Get-FileHash -LiteralPath $package | Format-List
 if ($Test) {
     & $compiler @flags @wpf /define:UPDATE_HTTP_TEST /out:build\UpdateTest.exe /main:UpdateTest (Get-MarkupResource 'UpdateTest') @app tests\UpdateTest.cs
     Assert-ProcessExit
-    $oldZip = 'dist\MoaZip-2.11.1-win-x64.zip'
+    $oldZip = 'dist\MoaZip-2.12.0-win-x64.zip'
     $fixtures = @($package)
     if (Test-Path -LiteralPath $oldZip) { $fixtures += $oldZip }
     & .\build\UpdateTest.exe @fixtures

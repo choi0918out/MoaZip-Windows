@@ -1,0 +1,246 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Threading;
+
+namespace Moa {
+    public partial class Archive {
+        const string SecretLimit="암호가 사라지는 것을 막기 위해 파일 이름이나 내용이 암호화된 압축 파일은 다시 압축할 수 없습니다.";
+        const string SpecialLimit="분할 파일이나 추가 데이터가 있는 특수 압축 파일은 다시 압축할 수 없습니다.";
+        internal string RepackLimit {
+            get {
+                if(embedded!=null)return "내부 압축 파일은 먼저 밖으로 꺼낸 뒤 다시 열어 주세요.";
+                if(Volumes.First(FileName))return SpecialLimit;
+                if(!new[]{".zip",".7z",".rar",".tar"}.Contains(Path.GetExtension(FileName).ToLowerInvariant()))
+                    return "다시 압축은 일반 ZIP, 7Z, RAR, TAR 파일에서 사용할 수 있습니다.";
+                if(protectedHeader || Items.Any(x=>x.Encrypted))return SecretLimit;
+                if(Items.Count==0)return "다시 압축할 항목이 없습니다.";
+                if(Items.Any(x=>!x.Folder && x.Size<0))return "원본 크기를 확인할 수 없는 항목이 있습니다.";
+                return "";
+            }
+        }
+        internal string RepackTarget(string dest) {
+            string path=Path.GetFullPath(dest);
+            string ext=Path.GetExtension(path).ToLowerInvariant();
+            if(ext!=".zip" && ext!=".7z")throw new IOException("새 파일 형식은 7Z 또는 ZIP을 선택해 주세요.");
+            Validate(Path.GetFileName(path));
+            string parent=Path.GetDirectoryName(path);
+            if(!Directory.Exists(parent))throw new DirectoryNotFoundException("저장할 폴더를 확인해 주세요.");
+            CheckParents(parent);
+            if(String.Equals(path,FileName,StringComparison.OrdinalIgnoreCase) || File.Exists(path) || Directory.Exists(path))
+                throw new IOException("원본이나 기존 파일을 덮어쓸 수 없습니다. 새 이름을 선택해 주세요.");
+            return path;
+        }
+
+        static object ArchiveField(IReader reader,uint id) {
+            Prop value;reader.ArchiveProperty(id,out value);return value.Take();
+        }
+        // Inspect volume and special record flags even when the ZIP listing came from Rust.
+        void CheckRepackSource(Job job) {
+            var source=new Archive(FileName){format=UsesRust?1:format,Names=Names,Length=Length,stamp=stamp};
+            source.WithReader(job,r=>{
+                uint count;r.Count(out count);
+                if(source.protectedHeader)throw new IOException(SecretLimit);
+                if(count!=Items.Count || (bool?)ArchiveField(r,35)==true || ((long?)ArchiveField(r,39)??1)>1 ||
+                    ((long?)ArchiveField(r,36)??0)!=0 || ((long?)ArchiveField(r,44)??Length)!=Length ||
+                    ((long?)ArchiveField(r,72)??0)!=0 || ((long?)ArchiveField(r,88)??0)!=0)
+                    throw new InvalidDataException(SpecialLimit);
+                for(uint i=0;i<count;i++) {
+                    job.Token.ThrowIfCancellationRequested();
+                    Entry item=Items[(int)i],current=source.ReadEntry(r,i);
+                    if(current.Encrypted)throw new IOException(SecretLimit);
+                    long kind=((long?)Field(r,i,53)??0)&0xF000;
+                    if((bool?)Field(r,i,16)==true || (bool?)Field(r,i,17)==true || (bool?)Field(r,i,21)==true ||
+                        Field(r,i,95)!=null || (kind!=0 && kind!=(item.Folder?0x4000:0x8000)) ||
+                        String.IsNullOrEmpty((string)Field(r,i,3)))throw new InvalidDataException(SpecialLimit);
+                    if(item.Id!=i || item.Relative!=current.Relative || item.Folder!=current.Folder ||
+                        (item.Folder?item.Size>0:item.Size!=current.Size || item.Crc!=current.Crc))
+                        throw new InvalidDataException("원본의 항목 정보를 다시 확인할 수 없습니다.\n"+item.Relative);
+                }
+            });
+        }
+        // Include directories implied by paths. A file cannot also serve as a parent.
+        Dictionary<string,Entry> RepackTree(CancellationToken token) {
+            var tree=new Dictionary<string,Entry>(StringComparer.OrdinalIgnoreCase);
+            foreach(var item in Items) {
+                token.ThrowIfCancellationRequested();
+                if(tree.ContainsKey(Validate(item.Relative)))throw new InvalidDataException("중복된 경로입니다.\n"+item.Relative);
+                tree.Add(item.Relative,item);
+            }
+            foreach(var item in Items) {
+                token.ThrowIfCancellationRequested();
+                for(string d=item.Parent;!String.IsNullOrEmpty(d);d=Path.GetDirectoryName(d)) {
+                    Entry found;
+                    if(tree.TryGetValue(d,out found)) {
+                        if(!found.Folder || found.Relative!=d)throw new InvalidDataException("파일과 폴더 또는 대소문자가 겹치는 경로입니다.\n"+d);
+                        break;
+                    }
+                    tree.Add(d,new Entry{Relative=d,Folder=true});
+                }
+            }
+            return tree;
+        }
+        static Dictionary<string,byte[]> HashFiles(string root,Dictionary<string,Entry> tree,Job job) {
+            var hashes=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+            var buffer=new byte[131072];
+            long total=tree.Values.Where(x=>!x.Folder).Sum(x=>x.Size),done=0;
+            int count=0;
+            if(job.Meter!=null) {
+                job.Meter.Describe("원본 내용 확인",false);
+                job.Meter.Begin(Storage.Route(new[]{root},null),1,tree.Count,"SHA-256",job.Settings.Mode);
+            }
+            using(var sha=SHA256.Create())foreach(var item in tree.Values) {
+                job.Token.ThrowIfCancellationRequested();
+                string path=SafePath(root,item.Relative);
+                NoLink(path);
+                if(item.Folder!=Directory.Exists(path))throw new InvalidDataException("항목 종류가 다릅니다.\n"+item.Relative);
+                if(!item.Folder)using(var file=File.OpenRead(path)) {
+                    if(file.Length!=item.Size)throw new InvalidDataException("파일 크기가 다릅니다.\n"+item.Relative);
+                    int n;
+                    while((n=file.Read(buffer,0,buffer.Length))!=0) {
+                        job.Token.ThrowIfCancellationRequested();
+                        sha.TransformBlock(buffer,0,n,null,0);
+                        done+=n;
+                        job.Record(done,total,item.Relative,count);
+                    }
+                    sha.TransformFinalBlock(buffer,0,0);
+                    hashes.Add(item.Relative,sha.Hash);
+                    sha.Initialize();
+                }
+                job.Record(done,total,item.Relative,++count);
+            }
+            return hashes;
+        }
+        void VerifyRepack(Dictionary<string,Entry> tree,Dictionary<string,byte[]> hashes,Job job) {
+            if(Items.Count!=tree.Count)throw new InvalidDataException("다시 압축한 파일의 항목 수가 다릅니다.");
+            var seen=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var item in Items) {
+                job.Token.ThrowIfCancellationRequested();
+                Entry expected;
+                if(!tree.TryGetValue(item.Relative,out expected) || item.Relative!=expected.Relative || !seen.Add(item.Relative) ||
+                   item.Encrypted || item.Folder!=expected.Folder || (!item.Folder && item.Size!=expected.Size))
+                    throw new InvalidDataException("다시 압축한 경로나 크기가 다릅니다.\n"+item.Relative);
+            }
+            if(job.Meter!=null) {
+                job.Meter.Describe(FormatName(FileName)+" 내용 확인",false,Items.Where(x=>!x.Folder).Sum(x=>x.Size),Length);
+                job.Meter.Begin(Storage.Route(new[]{FileName},null),0,Items.Count,"7-Zip · SHA-256",job.Settings.Mode);
+            }
+            // Read item bytes straight into the digest. No second unpacked copy.
+            WithReader(job,r=>{
+                uint count;r.Count(out count);
+                if(count!=Items.Count)throw new InvalidDataException("다시 압축한 파일의 목록을 확인할 수 없습니다.");
+                using(var verify=new RepackVerifier{Token=job.Token,Meter=job.Meter,Report=job.Report,Items=Items,Hashes=hashes}) {
+                    int hr=r.Extract(Expand(null),count,0,verify);
+                    verify.Check(hr,"다시 압축한 파일의 무결성 검사에 실패했습니다.");
+                    if(verify.Completed!=count || hashes.Count!=0)throw new InvalidDataException("검사하지 못한 항목이 있습니다.");
+                }
+            });
+            if(job.Meter!=null)job.Meter.Finish();
+        }
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+        static extern bool CreateDirectory(string path,IntPtr security);
+        internal long Repack(string dest,int level,Job job,Action<int> phase=null) {
+            job.Token.ThrowIfCancellationRequested();
+            string limit=RepackLimit;
+            if(limit!="")throw new IOException(limit);
+            if(level!=0 && level!=1 && level!=5 && level!=9)throw new ArgumentException("압축 수준을 확인해 주세요.");
+            dest=RepackTarget(dest);
+            CheckParents(Path.GetDirectoryName(FileName));NoLink(FileName);
+            string parent=Path.GetDirectoryName(dest);
+            string tempRoot=Path.GetTempPath();
+            CheckParents(tempRoot);
+            string id=Guid.NewGuid().ToString("N");
+            string work=Path.Combine(tempRoot,".moa-repack-"+id);
+            string output=Path.Combine(parent,".moa-"+id+Path.GetExtension(dest));
+            bool created=false,staged=false;
+            Action<int> step=n=>{
+                job.Token.ThrowIfCancellationRequested();
+                if(phase!=null)phase(n);
+                job.Token.ThrowIfCancellationRequested();
+            };
+            var task=new Job{Settings=job.Settings,Token=job.Token,Meter=job.Meter,Report=job.Report};
+            using(var guard=File.OpenRead(FileName))try {
+                if(guard.Length!=Length || File.GetLastWriteTimeUtc(FileName)!=stamp)throw new IOException("원본이 변경되었습니다. 다시 열어 주세요.");
+                string zone=ReadZone(FileName);
+                var tree=RepackTree(task.Token);
+                CheckRepackSource(task);
+                if(!CreateDirectory(work,IntPtr.Zero))throw new IOException("임시 작업 폴더를 만들 수 없습니다.");
+                staged=true;
+                step(1);
+                string root=Extract(Path.Combine(work,"data"),null,task);
+                step(2);
+                var hashes=HashFiles(root,tree,task);
+                step(3);
+                Create(Directory.EnumerateFileSystemEntries(root),output,level,task);
+                created=true;
+                Directory.Delete(work,true);staged=false;
+                step(4);
+                NoLink(output);
+                if(zone!=null)Mark(output,zone);
+                long length;
+                using(var locked=File.OpenRead(output)) {
+                    var result=Open(output,task);
+                    result.VerifyRepack(tree,hashes,task);
+                    length=locked.Length;
+                    RepackTarget(dest);
+                }
+                task.Token.ThrowIfCancellationRequested();
+                File.Move(output,dest);
+                created=false;
+                return length;
+            } catch(NeedPassword) {throw new IOException(SecretLimit);}
+            finally {
+                try {if(created)File.Delete(output);}
+                finally {if(staged && Directory.Exists(work))Directory.Delete(work,true);}
+            }
+        }
+    }
+
+    [ClassInterface(ClassInterfaceType.None)]
+    public sealed class RepackVerifier : Job,IExtract,IWrite,IDisposable {
+        internal List<Entry> Items;
+        internal Dictionary<string,byte[]> Hashes;
+        readonly SHA256 sha=SHA256.Create();
+        readonly byte[] buffer=new byte[131072];
+        Entry current;
+        long bytes;
+        public void GetStream(uint id,out IWrite stream,int mode) {
+            Token.ThrowIfCancellationRequested();
+            if(mode!=0 || current!=null)throw Error=new InvalidDataException("검사할 항목을 읽지 못했습니다.");
+            current=Items[(int)id];Item(current.Relative);
+            bytes=0;
+            stream=current.Folder?null:this;
+        }
+        public void PrepareOperation(int mode){Token.ThrowIfCancellationRequested();}
+        public void Write(IntPtr data,uint size,IntPtr written) {
+            if(size>current.Size-bytes)throw Error=new InvalidDataException("파일 크기가 다릅니다.");
+            for(int pos=0;pos<size;) {
+                Token.ThrowIfCancellationRequested();
+                int n=(int)Math.Min(buffer.Length,size-pos);
+                Marshal.Copy(IntPtr.Add(data,pos),buffer,0,n);
+                sha.TransformBlock(buffer,0,n,null,0);
+                pos+=n;
+            }
+            bytes+=size;
+            if(written!=IntPtr.Zero)Marshal.WriteInt32(written,(int)size);
+        }
+        public void SetOperationResult(int result) {
+            if(result!=0)throw Error=new InvalidDataException("다시 압축한 파일이 손상되었습니다.\n"+current.Relative);
+            if(!current.Folder) {
+                sha.TransformFinalBlock(buffer,0,0);
+                byte[] hash;
+                if(bytes!=current.Size || !Hashes.TryGetValue(current.Relative,out hash) || !hash.SequenceEqual(sha.Hash))
+                    throw Error=new InvalidDataException("원본과 파일 내용이 다릅니다.\n"+current.Relative);
+                Hashes.Remove(current.Relative);
+                sha.Initialize();
+            }
+            Completed++;
+            if(Meter!=null)Meter.Record(0,0,current.Relative,Completed);
+            current=null;
+        }
+        public void Dispose(){sha.Dispose();}
+    }
+}

@@ -42,6 +42,8 @@ namespace Moa {
                     if(Btn("PreviewItem").IsEnabled)add("미리보기","PreviewItem");
                     menu.Items.Add(new Separator());
                 }
+                add("다시 압축…","Repack");
+                menu.Items.Add(new Separator());
                 add("파일 추가…","EditAdd");add("폴더 추가…","EditFolder");
                 add("선택 삭제       Delete","EditDelete");
             };

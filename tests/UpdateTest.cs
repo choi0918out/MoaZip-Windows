@@ -133,7 +133,7 @@ class UpdateTest {
             Console.WriteLine("ZIP 경로·중복·구성·해시·버전 검증 통과");
             if(args.Length==1)return 0;
             byte[] oldBytes=File.ReadAllBytes(args[1]);
-            Version old=Release.ParseTag("v2.11.1");
+            Version old=Release.ParseTag("v2.12.0");
             string root=UpdateFiles.Fresh(temp,"current");
             var previous=UpdateFiles.Unpack(oldBytes,root,Describe(oldBytes,old));
             Action apply=()=>UpdateFiles.Apply(root,stage,old,version,hashes,()=>true);

@@ -263,6 +263,64 @@ class Interaction {
         Console.WriteLine("Default pack, extract, save, cancel, reset and batch preset PASS");
         Console.WriteLine("Appearance preview, save, reset, shortcut, custom colors, cancel PASS");
     }
+    static void RepackInteraction(App app,string root) {
+        var w=app.Window;
+        var table=(DataGrid)w.FindName("List");
+        var original=app.appearance.Copy();
+        string folder=Directory.CreateDirectory(Path.Combine(root,"다시 압축 시험")).FullName;
+        string top=Path.Combine(folder,"목록.txt"),zip=Path.Combine(folder,"사진 모음.zip");
+        var sub=Directory.CreateDirectory(Path.Combine(folder,"한글")).FullName;
+        File.WriteAllText(top,"전체 압축 확인");
+        File.WriteAllBytes(Path.Combine(sub,"샘플.bin"),new byte[200000]);
+        Archive.Create(new[]{sub,top},zip,0,new Job());
+        var before=File.ReadAllBytes(zip);
+        string taken=Path.Combine(folder,"사진 모음 (다시 압축).7z");
+        File.WriteAllText(taken,"기존 파일");
+        app.Open(zip);Wait(()=>table.Items.Count==2);
+        app.OpenRow(table.Items.Cast<Entry>().Single(e=>e.Folder));
+        table.SelectedIndex=0;
+        if(!RepackRequest.Change(100,110).Contains("증가") || !RepackRequest.Change(100,100).Contains("변화 없음"))
+            throw new Exception("용량 변화");
+        foreach(bool classic in new[]{false,true}) {
+            app.appearance.Layout=classic?1:0;app.appearance.Mode=classic?ColorMode.Dark:ColorMode.Light;
+            app.appearance.Apply(w);app.ApplyFileLayout();
+            var button=(Button)w.FindName(classic?"BarRepack":"Repack");
+            string target=Path.Combine(folder,classic?"사진 모음 (다시 압축) (2).7z":"사진 모음 (다시 압축).zip");
+            string mode=classic?"dark":"light";
+            NextDialog(b=>{},true);Click(button);
+            if(File.Exists(target))throw new Exception("취소 후 파일 생성");
+            NextDialog(b=>{
+                var options=b.Children.OfType<Grid>().Single().Children.OfType<StackPanel>()
+                    .SelectMany(s=>s.Children.OfType<ComboBox>()).ToArray();
+                var name=b.Children.OfType<DockPanel>().Last().Children.OfType<TextBox>().Single();
+                if(options[0].SelectedIndex!=0 || options[1].SelectedIndex!=3 || name.Text!="사진 모음 (다시 압축) (2)")
+                    throw new Exception("기본값과 같은 이름 처리");
+                if(!classic){options[0].SelectedIndex=1;options[1].SelectedIndex=2;}
+                Picture(b,"repack-settings-"+mode);
+            });
+            bool responded=false;
+            var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
+            timer.Tick+=delegate {
+                var dialog=w.OwnedWindows.OfType<Window>().FirstOrDefault(d=>d.IsVisible && d.Content is StackPanel);
+                if(dialog==null)return;
+                var panel=(StackPanel)dialog.Content;
+                if(panel.Children.OfType<TextBlock>().First().Text!="다시 압축 완료")return;
+                timer.Stop();
+                Picture(panel,"repack-result-"+mode);
+                responded=true;
+                if(classic)Click(panel.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Last());
+                else dialog.DialogResult=false;
+            };
+            Click(button);timer.Start();
+            Wait(()=>responded && ((Border)w.FindName("Shade")).Visibility==Visibility.Collapsed);
+            if(classic)Wait(()=>w.Title.Contains(Path.GetFileName(target)));
+            if(Archive.Open(target,new Job()).Items.Count!=3 || File.ReadAllText(taken)!="기존 파일" || !File.ReadAllBytes(zip).SequenceEqual(before))
+                throw new Exception("전체 다시 압축 결과 또는 원본 보존");
+        }
+        app.Switch(0);
+        app.appearance=original;original.Apply(w);app.ApplyFileLayout();
+        Console.WriteLine("다시 압축 두 화면, 기본값, 형식·수준 선택, 취소, 하위 폴더에서 전체 처리, 결과 열기 통과");
+    }
     static void EditInteraction(App app,string root) {
         var w=app.Window;
         var table=(DataGrid)w.FindName("List");
@@ -393,6 +451,7 @@ class Interaction {
             CheckOpen(app,root);
             StartupOpen(root);
             EditInteraction(app,root);
+            RepackInteraction(app,root);
             NextDialog(b=>{
                 var master=(CheckBox)b.Children.OfType<Border>().First().Child;
                 master.IsChecked=true;

@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.12.0.0")]
+[assembly: AssemblyVersion("2.13.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -79,6 +79,7 @@ namespace Moa {
             On("CodePage",ShowEncodingMenu);
             On("Help",()=>Prompt.Help(Window));
             On("All",()=>Extract(false,false)); On("Selected",()=>Extract(true,false)); On("Test",()=>Extract(false,true));
+            On("Repack",RepackArchive);
             On("Cancel",Cancel);
             details=C<ToggleButton>("DetailsToggle");
             string detailsPath=Path.ChangeExtension(prefs,"details");
