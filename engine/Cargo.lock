@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "moazip-core"
-version = "2.15.0"
+version = "2.15.1"
 dependencies = [
  "chardetng",
  "encoding_rs",

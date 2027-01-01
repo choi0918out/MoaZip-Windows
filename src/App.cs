@@ -11,12 +11,13 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Globalization;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.15.0.0")]
+[assembly: AssemblyVersion("2.15.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -26,6 +27,7 @@ namespace Moa {
         readonly List<Entry> paths=new List<Entry>();
         Archive archive;
         CoverSource cover;
+        CancellationTokenSource coverLoad;
         string secret;
         int mode; // 0 start, 1 browse, 2 compose, 3 batch
         CancellationTokenSource active;
@@ -86,7 +88,12 @@ namespace Moa {
             On("Remove",Remove);
             On("PickCover",ChooseCover);
             On("RemoveCover",()=>SetCover(null));
-            C<ComboBox>("CoverFormat").SelectionChanged+=delegate{CoverHint();};
+            C<RadioButton>("PictureExt").Checked+=delegate{CoverHint();};
+            C<RadioButton>("ZipExt").Checked+=delegate{CoverHint();};
+            C<DockPanel>("BrowserBody").SizeChanged+=delegate(object sender,SizeChangedEventArgs e) {
+                C<Border>("CoverPanel").Height=Math.Min(252,Math.Max(122,Math.Round(e.NewSize.Height*.56)));
+            };
+            Window.Closed+=delegate{if(coverLoad!=null)coverLoad.Cancel();};
             On("Save",Save);
             On("CodePage",ShowEncodingMenu);
             On("Help",()=>Prompt.Help(Window));
@@ -214,20 +221,42 @@ namespace Moa {
             try {SetCover(new CoverSource(d.FileName));}
             catch(Exception error){Error(error.Message);}
         }
-        internal void SetCover(CoverSource source) {
+        internal async void SetCover(CoverSource source) {
+            if(coverLoad!=null)coverLoad.Cancel();
+            var preview=C<Image>("CoverPreview");
+            var status=Text("CoverStatus");
+            preview.Source=null;
+            status.Text="";status.ToolTip=null;
             cover=source;
             Visible("CoverPanel",cover!=null);
             Btn("PickCover").Content=cover==null?"이미지 붙이기…":"이미지 변경…";
             Text("CoverFile").Text=cover==null?"":Path.GetFileName(cover.PathName);
             Text("CoverFile").ToolTip=cover==null?null:cover.PathName;
-            C<ComboBoxItem>("PictureExt").Content=cover==null?"이미지":"이미지 ("+cover.Extension+")";
-            if(cover==null)C<ComboBox>("CoverFormat").SelectedIndex=0;
+            C<RadioButton>("PictureExt").Content=cover==null?"이미지":"이미지 ("+cover.Extension+")";
+            if(cover==null){C<RadioButton>("ZipExt").IsChecked=true;return;}
             CoverHint();
+            status.Text="이미지 읽는 중…";
+            using(var pending=new CancellationTokenSource()) {
+                coverLoad=pending;
+                try {
+                    var job=new Job{Token=pending.Token};
+                    var image=await Task.Run(()=>RustZip.PreviewImage(source,job),job.Token);
+                    if(pending.IsCancellationRequested)return;
+                    preview.Source=BitmapSource.Create(image.Width,image.Height,96,96,PixelFormats.Bgra32,null,image.Pixels,image.Width*4);
+                    status.Text="";
+                } catch(Exception error) {
+                    if(pending.IsCancellationRequested)return;
+                    status.Text="미리보기를 표시할 수 없습니다.\n이미지를 확인해 주세요.";
+                    status.ToolTip=error.Message;
+                } finally {
+                    if(coverLoad==pending)coverLoad=null;
+                }
+            }
         }
         void CoverHint() {
-            Text("CoverHint").Text=C<ComboBox>("CoverFormat").SelectedIndex==1?
-                "압축을 풀려면 확장자를 .zip으로 바꿔 모아집에서 여세요. 일부 앱에서는 열리지 않을 수 있습니다.":
-                "이미지와 ZIP을 한 파일로 저장합니다. 일부 압축 앱에서는 열리지 않을 수 있습니다.";
+            Text("CoverHint").Text=C<RadioButton>("PictureExt").IsChecked==true?
+                "압축을 풀려면 .zip으로 바꾸세요. 일부 앱에서는 열리지 않을 수 있습니다.":
+                "이미지와 ZIP을 함께 저장합니다. 일부 앱에서는 열리지 않을 수 있습니다.";
         }
         internal void Switch(int next) {
             SetCover(null);
@@ -301,7 +330,7 @@ namespace Moa {
         }
         internal string Suffix() {
             int type=C<ComboBox>("Format").SelectedIndex;
-            if(type==0 && cover!=null && C<ComboBox>("CoverFormat").SelectedIndex==1)return cover.Extension.Substring(1);
+            if(type==0 && cover!=null && C<RadioButton>("PictureExt").IsChecked==true)return cover.Extension.Substring(1);
             if(type<3)return new[]{"zip","7z","tar"}[type];
             return (SingleStream && C<CheckBox>("Bundle").IsChecked!=true?"":"tar.")+(type==3?"zst":"lz4");
         }

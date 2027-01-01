@@ -45,8 +45,9 @@ namespace Moa {
         static void Stop(Process p) {
             try {if(!p.HasExited) p.Kill();} catch(InvalidOperationException){} catch(System.ComponentModel.Win32Exception){}
         }
-        static bool Run(int mode,string path,List<Entry> items,Job job,Action<BinaryWriter> send,int codec,ZipNames names=null,Stream preview=null) {
+        static bool Run(int mode,string path,List<Entry> items,Job job,Action<BinaryWriter> send,int codec,ZipNames names=null,Stream preview=null,Thumbnail thumbnail=null) {
             job.Token.ThrowIfCancellationRequested();
+            bool image=mode==6 || mode==7;
             long total=codec!=0 && mode!=1?new FileInfo(path).Length:items.Sum(e=>e.Size);
             var seen=codec!=0 && mode==2?new HashSet<string>(StringComparer.OrdinalIgnoreCase):null;
             var info=new ProcessStartInfo {FileName=Worker,WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory,
@@ -62,7 +63,7 @@ namespace Moa {
                             job.Meter.Begin(job.Route,1,0,Engine(codec),job.Settings.Mode);
                             job.Meter.Record(0,total,"목록을 읽고 있습니다.",0);
                         }
-                        if(mode!=2 && mode!=6){
+                        if(mode!=2 && !image){
                             var plan=job.Configure(codec==0?items.Count(e=>!e.Folder):1,mode>=3,items.Count,Engine(codec));
                             if(job.Meter!=null)job.Meter.Record(0,total,null,0);
                             w.Write(plan.Threads);w.Write(plan.MemoryMB);
@@ -78,7 +79,9 @@ namespace Moa {
 #if BENCHMARK
                             if(tag==2) ZipBenchmark.Sample(p);
 #endif
-                            if(tag==8 && mode==4 && preview!=null) {
+                            if(tag==9 && mode==7 && thumbnail!=null && thumbnail.Pixels==null) {
+                                thumbnail.Read(r);
+                            } else if(tag==8 && mode==4 && preview!=null) {
                                 int count=r.ReadInt32();
                                 if(count<=0 || count>524288 || count>items[0].Size-preview.Position)
                                     throw new InvalidDataException("미리보기 데이터의 크기가 올바르지 않습니다.");
@@ -113,7 +116,7 @@ namespace Moa {
 #endif
                                 job.Token.ThrowIfCancellationRequested();
                                 if(p.ExitCode!=0) throw new EndOfStreamException();
-                                if(mode!=6 && (mode!=2 || codec!=0) && job.Meter!=null)job.Meter.Finish();
+                                if(!image && (mode!=2 || codec!=0) && job.Meter!=null)job.Meter.Finish();
                                 return tag==3;
                             } else throw new InvalidDataException("압축 엔진의 버전을 확인해 주세요.");
                         }
@@ -122,7 +125,7 @@ namespace Moa {
                     job.Token.ThrowIfCancellationRequested();
                     if(p.WaitForExit(500) && p.ExitCode!=0) {
                         string message=err.GetAwaiter().GetResult().Trim();
-                        if(mode==6)throw new InvalidDataException("이미지를 읽을 수 없습니다. 정상적인 JPG, PNG 또는 WebP 파일을 선택해 주세요.\n"+message);
+                        if(image)throw new InvalidDataException("이미지를 읽을 수 없습니다. 정상적인 JPG, PNG 또는 WebP 파일을 선택해 주세요.\n"+message);
                         throw new InvalidDataException(Engine(codec)+" 처리에 실패했습니다.\n"+message);
                     }
                     throw;
@@ -134,6 +137,30 @@ namespace Moa {
         internal static void CheckImage(string path,Job job) {
             if(!Available)throw new IOException("이미지를 검사하려면 moazip-core.exe가 필요합니다.");
             Run(6,path,new List<Entry>(),job,null,0);
+        }
+        internal sealed class Thumbnail {
+            internal int Width,Height;
+            internal byte[] Pixels;
+            internal void Read(BinaryReader reader) {
+                Width=reader.ReadInt32();Height=reader.ReadInt32();
+                if(Width<1 || Width>512 || Height<1 || Height>512)throw new InvalidDataException("미리보기 크기가 올바르지 않습니다.");
+                int bytes=Width*Height*4;
+                Pixels=reader.ReadBytes(bytes);
+                if(Pixels.Length!=bytes)throw new EndOfStreamException();
+            }
+        }
+        internal static Thumbnail PreviewImage(CoverSource image,Job job) {
+            job.Token.ThrowIfCancellationRequested();
+            if(!Available)throw new IOException("이미지를 표시하려면 moazip-core.exe가 필요합니다.");
+            Archive.CheckParents(Path.GetDirectoryName(image.PathName));
+            Archive.NoLink(image.PathName);
+            var result=new Thumbnail();
+            using(var file=File.OpenRead(image.PathName)) {
+                image.Check(file);
+                Run(7,image.PathName,new List<Entry>(),job,null,0,thumbnail:result);
+            }
+            if(result.Pixels==null)throw new InvalidDataException("이미지 미리보기를 받지 못했습니다.");
+            return result;
         }
         internal static bool List(string zip,List<Entry> entries,Job job,ZipNames names,int codec=0) {
             return Run(2,zip,entries,job,w=>{if(codec==0)w.Write(names.Requested);},codec,names);

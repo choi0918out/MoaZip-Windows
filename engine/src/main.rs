@@ -639,7 +639,8 @@ fn run() -> Result<()> {
     } else {
         match action {
             1 => pack(&mut r, &mut w, &path)?,
-            6 => cover::validate(&path)?,
+            6 => cover::decode(&path, None)?,
+            7 => cover::decode(&path, Some(&mut w))?,
             2..=5 => {
                 let f = OpenOptions::new().read(true).share_mode(1).open(&path)?;
                 let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, f))?;

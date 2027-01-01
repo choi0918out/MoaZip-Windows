@@ -236,6 +236,8 @@ class RepackTest {
             string cover=Path.Combine(root,"표지"+ext);
             File.WriteAllBytes(cover,bytes);
             Archive.Mark(cover,"3");
+            var thumb=RustZip.PreviewImage(new CoverSource(cover),new Job());
+            Check(thumb.Width==(kind=="WebP"?1:3) && thumb.Height==(kind=="WebP"?1:2),"작은 이미지 미리보기");
             foreach(string suffix in new[]{".zip",ext}) {
                 string dest=Path.Combine(root,ext.Substring(1)+"-결과"+suffix);
                 string secret=suffix==".zip"?null:"test123";
@@ -300,6 +302,7 @@ class RepackTest {
         Check(Archive.Open(largeZip+".zip",new Job()).Items.Single().Name==Path.GetFileName(data),"큰 이미지 다시 압축");
         var selected=new CoverSource(image);
         File.WriteAllBytes(image,new byte[]{255,216,255,217});
+        Reject(()=>RustZip.PreviewImage(selected,new Job()),"변경");
         Reject(()=>Archive.CreateCovered(files,failure,5,new Job(),selected,null),"변경");
         Reject(()=>Archive.CreateWithImage(files,failure,5,new Job(),image));
         Check(!File.Exists(failure),"변경 감지");
