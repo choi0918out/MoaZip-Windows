@@ -53,35 +53,117 @@ function Get-ReleasePlan {
     }
     return [pscustomobject]@{
         Version = $version; Notes = $notes; Publish = $publish; Reason = $reason
-        Tag = "v$version"; FileName = "MoaZip-$version-win-x64.zip"
+        Tag = "v$version"; FileName = "MoaZip-$version-artifact.zip"
+        ZipName = "MoaZip-$version-win-x64.zip"; SetupName = "MoaZip-$version-setup-x64.exe"
     }
 }
 
-function Get-ReleasePackage($Plan, [string]$Directory, [string]$ExpectedHash = '') {
+function Get-ReleaseFiles($Plan, [string]$Directory) {
     $files = @(Get-ChildItem -LiteralPath $Directory -File -Force)
-    if ($files.Count -ne 1 -or $files[0].Name -cne $Plan.FileName -or $files[0].Length -le 0 -or
-        $files[0].Length -gt 64MB) { throw '배포 ZIP 이름, 개수 또는 크기 오류' }
-    $file = $files[0]
-    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
-    if ($PSBoundParameters.ContainsKey('ExpectedHash') -and $hash -cne $ExpectedHash) {
-        throw '빌드와 보관본 SHA-256 불일치'
-    }
-    return [pscustomobject]@{
-        Path = $file.FullName; Size = $file.Length; Hash = $hash
-        Url = "https://github.com/$repo/releases/download/$($Plan.Tag)/$($Plan.FileName)"
+    if ($files.Count -ne 2) { throw '배포 파일 이름 또는 개수 오류' }
+    foreach ($name in $Plan.ZipName, $Plan.SetupName) {
+        $match = @($files | Where-Object Name -CEQ $name)
+        if ($match.Count -ne 1 -or $match[0].Length -le 0 -or $match[0].Length -gt 64MB -or
+            $match[0].Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw '배포 파일 이름, 경로 또는 크기 오류' }
+        $file = $match[0]
+        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        [pscustomobject]@{
+            Name = $name; Path = $file.FullName; Size = $file.Length; Hash = $hash
+            Url = "https://github.com/$repo/releases/download/$($Plan.Tag)/$name"
+        }
     }
 }
 
-function Test-UpdatePackage($Plan, $Zip) {
+function Expand-ReleaseBundle($Plan, $Archive, [string]$Root) {
+    if ($Archive.Entries.Count -ne 2) { throw '보관본 항목 개수 오류' }
+    $names = $Plan.ZipName, $Plan.SetupName
+    foreach ($name in $names) {
+        $entry = $Archive.GetEntry($name)
+        if (!$entry -or $entry.Length -le 0 -or $entry.Length -gt 64MB -or
+            ($entry.ExternalAttributes -band 0x410) -or (($entry.ExternalAttributes -shr 16) -band 0xF000) -notin 0,0x8000) {
+            throw "보관본 항목 이름, 경로 또는 크기 오류 · $name"
+        }
+    }
+    # 두 경로를 확인한 뒤 새 폴더에 고정 파일명으로만 쓴다. 선언한 크기도 신뢰하지 않는다.
+    $stage = New-Item -ItemType Directory -Path (Join-Path $Root ([guid]::NewGuid().ToString('N')))
+    $buffer = [byte[]]::new(65536)
+    foreach ($name in $names) {
+        $entry = $Archive.GetEntry($name)
+        $output = [IO.File]::Open((Join-Path $stage.FullName $name), 'CreateNew', 'Write', 'None')
+        try {
+            $source = $entry.Open()
+            try {
+                while (($count = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                    if ($output.Length + $count -gt $entry.Length) { throw '보관본 항목 크기 초과' }
+                    $output.Write($buffer, 0, $count)
+                }
+                if ($output.Length -ne $entry.Length) { throw '보관본 항목 크기 불일치' }
+            } finally { $source.Dispose() }
+        } finally { $output.Dispose() }
+    }
+    Get-ReleaseFiles $Plan $stage.FullName
+}
+
+# 작업 간 전달용 ZIP에는 두 배포 파일만 넣고 공개 시에는 내부 파일만 사용한다.
+function Get-ReleasePackage($Plan, [string]$Directory, [string]$ExpectedHash) {
+    $root = Get-Item -LiteralPath $Directory -Force
+    if (!$root.PSIsContainer -or $root.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+        throw '보관 폴더 경로 오류'
+    }
+    $path = Join-Path $root.FullName $Plan.FileName
+    $verify = $PSBoundParameters.ContainsKey('ExpectedHash')
+    if ($verify) {
+        $items = @(Get-ChildItem -LiteralPath $root.FullName -Force)
+        if ($items.Count -ne 1 -or $items[0].PSIsContainer -or !$items[0].Name.Equals($Plan.FileName, [StringComparison]::Ordinal) -or
+            $items[0].Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $items[0].Length -le 0 -or $items[0].Length -gt 129MB) {
+            throw '보관본 이름, 개수 또는 크기 오류'
+        }
+        $stream = [IO.File]::OpenRead($path)
+    } else {
+        $original = @(Get-ReleaseFiles $Plan $root.FullName)
+        $stream = [IO.File]::Open($path, 'CreateNew', 'ReadWrite', 'None')
+    }
+    try {
+        if (!$verify) {
+            $archive = [IO.Compression.ZipArchive]::new($stream, 'Create', $true)
+            try {
+                foreach ($file in $original) {
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.Path, $file.Name, 'NoCompression')
+                }
+            } finally { $archive.Dispose() }
+            $stream.Position = 0
+        }
+        $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+        if ($verify -and $hash -cne $ExpectedHash) { throw '빌드와 보관본 SHA-256 불일치' }
+        $stream.Position = 0
+        $archive = [IO.Compression.ZipArchive]::new($stream, 'Read', $true)
+        try { $packages = @(Expand-ReleaseBundle $Plan $archive $root.FullName) }
+        finally { $archive.Dispose() }
+        if (!$verify) {
+            for ($i = 0; $i -lt 2; $i++) {
+                if ($original[$i].Hash -cne $packages[$i].Hash) { throw '패키지 구성 중 파일 변경 감지' }
+            }
+        }
+        return [pscustomobject]@{ Path = $path; Size = $stream.Length; Hash = $hash; Packages = $packages }
+    } finally { $stream.Dispose() }
+}
+
+function Test-UpdatePackage($Plan, $Bundle) {
+    $Packages = $Bundle.Packages
+    foreach ($file in $Packages) {
+        $line = "$($file.Name) · $($file.Size)바이트 · SHA-256 $($file.Hash)"
+        Write-Host $line
+        if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $line }
+    }
+    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value '작업 간 전달용 묶음 ZIP' }
     $metadata = @{
         tag_name = $Plan.Tag; draft = $false; prerelease = $false
-        assets = @(@{
-            name = $Plan.FileName; size = $Zip.Size; digest = "sha256:$($Zip.Hash)"
-            browser_download_url = $Zip.Url
+        assets = @(foreach ($file in $Packages) {
+            @{ name = $file.Name; size = $file.Size; digest = "sha256:$($file.Hash)"; browser_download_url = $file.Url }
         })
     }
     $metadata | ConvertTo-Json -Depth 4 | Set-Content ./build/release.json -Encoding utf8
-    & ./build/UpdateTest.exe --local ./build/release.json $Zip.Path
+    & ./build/UpdateTest.exe --local ./build/release.json $Packages[0].Path
     if ($LASTEXITCODE) { throw '앱 업데이트 패키지 검사 실패' }
 }
 
@@ -95,7 +177,7 @@ function Invoke-ReleaseApi([string]$Path, [string]$Method = 'GET', $Body, [strin
     if ($Upload) {
         $options.Uri = "https://uploads.github.com/repos/$repo/$Path"
         $options.InFile = $Upload
-        $options.ContentType = 'application/zip'
+        $options.ContentType = if ($Upload.EndsWith('.zip')) { 'application/zip' } else { 'application/octet-stream' }
     } elseif ($Body) {
         $options.Body = $Body | ConvertTo-Json -Depth 8 -Compress
         $options.ContentType = 'application/json; charset=utf-8'
@@ -135,21 +217,24 @@ function Assert-ReleaseTarget($Plan, [long]$DraftId = 0) {
     }
 }
 
-function Assert-ReleaseAsset($Release, $Plan, $Zip, [long]$Id, [bool]$Draft) {
+function Assert-ReleaseAsset($Release, $Plan, $Packages, [long]$Id, [bool]$Draft) {
     if ($Release.id -ne $Id -or $Release.tag_name -cne $Plan.Tag -or $Release.draft -ne $Draft -or
-        $Release.prerelease -or $Release.assets.Count -ne 1) { throw '릴리스 상태 또는 자산 개수 오류' }
-    $asset = $Release.assets[0]
-    if ($asset.name -cne $Plan.FileName -or $asset.state -cne 'uploaded' -or $asset.size -ne $Zip.Size -or
-        $asset.digest -ne "sha256:$($Zip.Hash)" -or (!$Draft -and $asset.browser_download_url -cne $Zip.Url)) {
-        throw '릴리스 ZIP 이름, 크기, SHA-256 또는 주소 불일치'
+        $Release.prerelease -or $Release.assets.Count -ne 2) { throw '릴리스 상태 또는 자산 개수 오류' }
+    foreach ($file in $Packages) {
+        $asset = @($Release.assets | Where-Object name -CEQ $file.Name)
+        if ($asset.Count -ne 1 -or $asset[0].state -cne 'uploaded' -or $asset[0].size -ne $file.Size -or
+            $asset[0].digest -ne "sha256:$($file.Hash)" -or (!$Draft -and $asset[0].browser_download_url -cne $file.Url)) {
+            throw "릴리스 이름, 크기, SHA-256 또는 주소 불일치 · $($file.Name)"
+        }
     }
 }
 
-function Test-PublicDownload($Zip) {
+function Test-PublicDownload($File) {
     $temp = New-TemporaryFile
     try {
-        Invoke-WebRequest -Uri $Zip.Url -OutFile $temp.FullName -TimeoutSec 120
-        if ((Get-FileHash -LiteralPath $temp.FullName -Algorithm SHA256).Hash -cne $Zip.Hash) {
+        Invoke-WebRequest -Uri $File.Url -OutFile $temp.FullName -TimeoutSec 120
+        if ((Get-Item -LiteralPath $temp.FullName).Length -ne $File.Size -or
+            (Get-FileHash -LiteralPath $temp.FullName -Algorithm SHA256).Hash -cne $File.Hash) {
             throw '공개 다운로드 SHA-256 불일치'
         }
     } finally { Remove-Item -LiteralPath $temp.FullName }
@@ -191,7 +276,11 @@ function Update-ReleaseReadme($Plan) {
     Write-Host "README 갱신 완료 $oid"
 }
 
-function Publish-MoaZip($Plan, $Zip) {
+function Publish-MoaZip($Plan, $Bundle) {
+    $Packages = $Bundle.Packages
+    if ($Packages.Count -ne 2 -or $Packages[0].Name -cne $Plan.ZipName -or $Packages[1].Name -cne $Plan.SetupName) {
+        throw '배포 파일 구성 오류'
+    }
     if (!$Plan.Publish -or !$env:GITHUB_TOKEN) { throw '배포 조건을 만족하지 않습니다.' }
     Assert-ReleaseTarget $Plan
     # 새 참조만 생성한다. 동시 생성 충돌 시 GitHub가 요청을 거부한다.
@@ -203,17 +292,21 @@ function Publish-MoaZip($Plan, $Zip) {
     }
     $id = [long]$draft.id
     if ($id -le 0 -or !$draft.draft -or $draft.tag_name -cne $Plan.Tag) { throw '초안 생성 확인 실패' }
-    $null = Invoke-ReleaseApi "releases/$id/assets?name=$($Plan.FileName)" POST -Upload $Zip.Path
+    foreach ($file in $Packages) {
+        $null = Invoke-ReleaseApi "releases/$id/assets?name=$($file.Name)" POST -Upload $file.Path
+    }
     Assert-ReleaseTarget $Plan $id
-    Assert-ReleaseAsset (Invoke-ReleaseApi "releases/$id") $Plan $Zip $id $true
+    Assert-ReleaseAsset (Invoke-ReleaseApi "releases/$id") $Plan $Packages $id $true
     $null = Invoke-ReleaseApi "releases/$id" PATCH @{ draft = $false; make_latest = 'true' }
 
     # 공개 직후 최신 API와 다운로드 주소에 반영되기까지 잠시 걸릴 수 있다.
     for ($attempt = 1; ; $attempt++) {
         try {
-            Assert-ReleaseAsset (Invoke-ReleaseApi 'releases/latest') $Plan $Zip $id $false
-            Test-PublicDownload $Zip
-            Write-Host "최신 릴리스와 다운로드 검증 완료 $($Plan.Tag) SHA-256 $($Zip.Hash)"
+            Assert-ReleaseAsset (Invoke-ReleaseApi 'releases/latest') $Plan $Packages $id $false
+            foreach ($file in $Packages) {
+                Test-PublicDownload $file
+                Write-Host "최신 릴리스와 다운로드 검증 완료 $($file.Name) $($file.Size)바이트 SHA-256 $($file.Hash)"
+            }
             break
         } catch {
             if ($attempt -ge 5) { throw }

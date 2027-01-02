@@ -56,6 +56,10 @@ function Invoke-ReleaseApi($Path, $Method = 'GET', $Body, $Upload) {
             Assert-Test ($Upload -ceq $zip.Path) '업로드 경로'
             return
         }
+        'POST releases/2/assets?name=MoaZip-2.12.0-setup-x64.exe' {
+            Assert-Test ($Upload -ceq $setup.Path) '설치형 업로드 경로'
+            return
+        }
         'GET git/ref/tags/v2.12.0' { return $commit }
         'GET releases/2' { return $release }
         'PATCH releases/2' {
@@ -80,9 +84,10 @@ function Invoke-ReleaseApi($Path, $Method = 'GET', $Body, $Upload) {
 }
 
 function Invoke-WebRequest($Uri, $OutFile, $TimeoutSec) {
-    Assert-Test ($Uri -ceq $zip.Url) '공개 URL'
-    Copy-Item -LiteralPath $zip.Path -Destination $OutFile -Force
-    if ($badDownload) { Add-Content -LiteralPath $OutFile -Value '변경' }
+    $file = if ($Uri -ceq $zip.Url) { $zip } else { $setup }
+    Assert-Test ($Uri -ceq $file.Url) '공개 URL'
+    Copy-Item -LiteralPath $file.Path -Destination $OutFile -Force
+    if ($badDownload -and $file -eq $setup) { Add-Content -LiteralPath $OutFile -Value '변경' }
     $calls.Add('다운로드')
 }
 function Start-Sleep($Seconds) {}
@@ -101,7 +106,7 @@ try {
     $env:GITHUB_REF = 'refs/heads/main'
     $env:GITHUB_SHA = 'a' * 40
     $env:PUSH_BEFORE = 'b' * 40
-    New-Item -ItemType Directory -Path engine, incoming | Out-Null
+    New-Item -ItemType Directory -Path engine, incoming, dist, invalid | Out-Null
     'version = "2.12.0"' | Set-Content ./engine/Cargo.toml
     '$version = ''2.12.0''' | Set-Content ./build.ps1
     $changelog = @'
@@ -138,17 +143,52 @@ try {
     Assert-Test (!(Get-ReleasePlan).Publish) '동일 버전'
     $old = '2.13.0'
     Assert-Rejected { Get-ReleasePlan } '하향'
-    '테스트' | Set-Content ./incoming/other.zip
-    Assert-Rejected { Get-ReleasePackage $plan ./incoming } '이름'
-    Rename-Item -LiteralPath ./incoming/other.zip -NewName $plan.FileName
-    $zip = Get-ReleasePackage $plan ./incoming
+    '테스트' | Set-Content ./dist/other.zip
+    Assert-Rejected { Get-ReleasePackage $plan ./dist } '개수'
+    '설치형' | Set-Content "./dist/$($plan.SetupName)"
+    Assert-Rejected { Get-ReleasePackage $plan ./dist } '이름'
+    Rename-Item -LiteralPath ./dist/other.zip -NewName $plan.ZipName
+    $built = Get-ReleasePackage $plan ./dist
+    Copy-Item -LiteralPath $built.Path -Destination ./incoming
     Assert-Rejected { Get-ReleasePackage $plan ./incoming '' } 'SHA-256'
+    $packages = Get-ReleasePackage $plan ./incoming $built.Hash
+    $zip, $setup = $packages.Packages
+    Assert-Test ($packages.Hash -ceq $built.Hash -and $packages.Packages.Count -eq 2 -and
+        $zip.Hash -ceq $built.Packages[0].Hash -and $setup.Hash -ceq $built.Packages[1].Hash) '보관본 재검증'
+    Assert-Rejected { Get-ReleasePackage $plan ./incoming $built.Hash } '개수'
+    $invalidPath = Join-Path $temp.FullName "invalid/$($plan.FileName)"
+    foreach ($bad in 'folder/other.exe', $plan.ZipName, 'empty', 'reparse', 'extra') {
+        $archive = [IO.Compression.ZipFile]::Open($invalidPath, 'Create')
+        try {
+            $name = if ($bad -in 'empty','reparse','extra') { $plan.SetupName } else { $bad }
+            foreach ($entryName in $plan.ZipName, $name) {
+                $file = $archive.CreateEntry($entryName)
+                if ($bad -eq 'reparse') { $file.ExternalAttributes = 0x400 }
+                $out = $file.Open()
+                try { if ($bad -ne 'empty') { $out.WriteByte(1) } }
+                finally { $out.Dispose() }
+            }
+            if ($bad -eq 'extra') { [void]$archive.CreateEntry('extra') }
+        } finally { $archive.Dispose() }
+        $hash = (Get-FileHash -LiteralPath $invalidPath).Hash
+        Assert-Rejected { Get-ReleasePackage $plan ./invalid $hash } '보관본 항목'
+        Assert-Test (@(Get-ChildItem ./invalid -Force).Count -eq 1) '잘못된 묶음은 추출 전에 거부'
+        Remove-Item -LiteralPath $invalidPath
+    }
+    Copy-Item -LiteralPath $built.Path -Destination $invalidPath
+    Add-Content -LiteralPath $invalidPath -Value '변경'
+    Assert-Rejected { Get-ReleasePackage $plan ./invalid $built.Hash } 'SHA-256'
+    Write-Host '단일 보관본 생성·재검증·변조·중복·경로·크기·추가 항목 차단 통과'
     $calls = [Collections.Generic.List[string]]::new()
     $asset = @{
-        name = $plan.FileName; size = $zip.Size; state = 'uploaded'
+        name = $plan.ZipName; size = $zip.Size; state = 'uploaded'
         digest = "sha256:$($zip.Hash.ToLowerInvariant())"; browser_download_url = $zip.Url
     }
-    $release = @{ id = 2; tag_name = $plan.Tag; draft = $true; prerelease = $false; assets = @($asset) }
+    $setupAsset = @{
+        name = $plan.SetupName; size = $setup.Size; state = 'uploaded'
+        digest = "sha256:$($setup.Hash.ToLowerInvariant())"; browser_download_url = $setup.Url
+    }
+    $release = @{ id = 2; tag_name = $plan.Tag; draft = $true; prerelease = $false; assets = @($setupAsset, $asset) }
     $existingTag = 'v2.12'
     $existingRelease = 'v2.11.1'
     $stale = $changed = $badDownload = $lateChange = $conflict = $false
@@ -158,7 +198,12 @@ try {
     $header = "# 모아집 2.11.1`r`n`r`n$link"
     $tail = "`n`n한글 2.11.1 [이전 버전]($base/v2.11.1/MoaZip-2.11.1-win-x64.zip)"
     $original = "`u{feff}$header$tail"
-    $updated = "`u{feff}$($header.Replace('2.11.1', '2.12.0'))$tail"
+    $exeLink = "### [⬇ 모아집 다운로드 (Windows x64 · 설치형 EXE)]($base/v2.12.0/MoaZip-2.12.0-setup-x64.exe)"
+    $zipLink = "### [⬇ 모아집 다운로드 (Windows x64 · 포터블 ZIP)]($base/v2.12.0/MoaZip-2.12.0-win-x64.zip)"
+    $updated = "`u{feff}# 모아집 2.12.0`r`n`r`n$exeLink`r`n`r`n$zipLink$tail"
+    $next = ConvertTo-ReleaseReadme ([Text.Encoding]::UTF8.GetBytes($updated)) '2.13.0'
+    Assert-Test ([Text.Encoding]::UTF8.GetString($next) -ceq $updated.Replace('2.12.0','2.13.0')) '두 링크 갱신'
+    Assert-Rejected { ConvertTo-ReleaseReadme ([Text.Encoding]::UTF8.GetBytes($updated.Replace('setup-', 'bad-'))) '2.13.0' } 'README'
     $expectedReadme = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($updated))
     $original | Set-Content ./README.md -NoNewline -Encoding utf8NoBOM
     $readme = @{
@@ -170,30 +215,33 @@ try {
         Assert-Rejected { ConvertTo-ReleaseReadme ([Text.Encoding]::UTF8.GetBytes($invalid)) $plan.Version } 'README'
     }
     $old = '2.12.0'
-    Assert-Rejected { Publish-MoaZip (Get-ReleasePlan) $zip } '배포 조건'
+    Assert-Rejected { Publish-MoaZip (Get-ReleasePlan) $packages } '배포 조건'
     Assert-Test (!$calls.Count) '검증 전용 실행에서 API 호출 차단'
-    Assert-Rejected { Publish-MoaZip $plan $zip } '같거나 더 높은'
+    Assert-Rejected { Publish-MoaZip $plan $packages } '같거나 더 높은'
     $existingTag = 'v2.11.1'
     $existingRelease = 'v2.13.0'
-    Assert-Rejected { Publish-MoaZip $plan $zip } '같거나 더 높은'
+    Assert-Rejected { Publish-MoaZip $plan $packages } '같거나 더 높은'
     $existingRelease = 'v2.11.1'
     $stale = $true
-    Assert-Rejected { Publish-MoaZip $plan $zip } 'main'
+    Assert-Rejected { Publish-MoaZip $plan $packages } 'main'
     Assert-Test (!($calls -match '^POST')) '이미 지난 커밋 또는 기존 릴리스 보호'
     $stale = $false
     $changed = $true
-    Assert-Rejected { Publish-MoaZip $plan $zip } 'main'
+    Assert-Rejected { Publish-MoaZip $plan $packages } 'main'
     $changed = $false
-    $release.assets = @($asset, $asset)
-    Assert-Rejected { Publish-MoaZip $plan $zip } '개수'
     $release.assets = @($asset)
+    Assert-Rejected { Publish-MoaZip $plan $packages } '개수'
+    $release.assets = @($setupAsset, $asset)
+    $setupAsset.size++
+    Assert-Rejected { Publish-MoaZip $plan $packages } '불일치'
+    $setupAsset.size--
     $asset.digest = 'sha256:0'
-    Assert-Rejected { Publish-MoaZip $plan $zip } '불일치'
+    Assert-Rejected { Publish-MoaZip $plan $packages } '불일치'
     Assert-Test (!($calls -match '^PATCH|graphql|contents/')) '검증 전 공개와 README 변경 차단'
     $asset.digest = "sha256:$($zip.Hash.ToLowerInvariant())"
     $calls.Clear()
-    Publish-MoaZip $plan $zip 6>$null
-    Assert-Test (($calls[-6..-1] -join ',') -ceq 'PATCH releases/2,GET releases/latest,다운로드,GET git/ref/heads/main,GET contents/README.md?ref=main,POST graphql') '공개 및 다운로드 확인 후 README 갱신'
+    Publish-MoaZip $plan $packages 6>$null
+    Assert-Test (($calls[-7..-1] -join ',') -ceq 'PATCH releases/2,GET releases/latest,다운로드,다운로드,GET git/ref/heads/main,GET contents/README.md?ref=main,POST graphql') '공개 및 다운로드 확인 후 README 갱신'
     Assert-Test ([Convert]::ToBase64String((Get-Content ./README.md -AsByteStream -Raw), 'InsertLineBreaks') -ceq $readme.content) '로컬 원본 유지'
     $calls.Clear()
     $updated | Set-Content ./README.md -NoNewline -Encoding utf8NoBOM
@@ -210,19 +258,19 @@ try {
     $calls.Clear()
     $release.draft = $true
     $lateChange = $true
-    Assert-Rejected { Publish-MoaZip $plan $zip 6>$null } '검증 완료.*main이 변경'
+    Assert-Rejected { Publish-MoaZip $plan $packages 6>$null } '검증 완료.*main이 변경'
     Assert-Test (!($calls -match 'graphql')) '공개 후 main 변경 시 커밋 차단'
     $lateChange = $false
     $calls.Clear()
     $release.draft = $true
     $conflict = $true
-    Assert-Rejected { Publish-MoaZip $plan $zip 6>$null } '검증 완료.*동시 변경.*재배포하지'
-    Assert-Test (@($calls -match '다운로드').Count -eq 1 -and @($calls -match 'graphql').Count -eq 1) '충돌 시 재시도 차단'
+    Assert-Rejected { Publish-MoaZip $plan $packages 6>$null } '검증 완료.*동시 변경.*재배포하지'
+    Assert-Test (@($calls -match '다운로드').Count -eq 2 -and @($calls -match 'graphql').Count -eq 1) '충돌 시 재시도 차단'
     $calls.Clear()
     $release.draft = $true
     $badDownload = $true
-    Assert-Rejected { Publish-MoaZip $plan $zip } '다운로드 SHA-256'
-    Assert-Test (@($calls -match '다운로드').Count -eq 5 -and !($calls -match 'graphql|contents/')) '다운로드 실패 시 README 유지'
+    Assert-Rejected { Publish-MoaZip $plan $packages } '다운로드 SHA-256'
+    Assert-Test (@($calls -match '다운로드').Count -eq 10 -and !($calls -match 'graphql|contents/')) '다운로드 실패 시 README 유지'
     Write-Host '배포 조건·태그 보호·초안·최신 릴리스·다운로드·README 갱신 모의 검사 통과'
 } finally {
     foreach ($name in $names) {

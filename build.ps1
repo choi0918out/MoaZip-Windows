@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
-$version = '2.15.4'
+$version = '2.16.0'
 . "$PSScriptRoot/.github/scripts/ReleaseReadme.ps1"
 $readme = ConvertTo-ReleaseReadme (Get-Content -LiteralPath ./README.md -AsByteStream -Raw) $version
 $dist = "dist\$version\MoaZip"
@@ -21,7 +21,7 @@ foreach($name in $files.Keys) {
 $flags = @('/nologo','/platform:x64','/codepage:65001','/optimize+','/warnaserror+','/r:System.Security.dll')
 $wpf = @("/r:$net\WPF\PresentationCore.dll","/r:$net\WPF\PresentationFramework.dll","/r:$net\WPF\WindowsBase.dll","/r:System.Drawing.dll","/r:System.Windows.Forms.dll","/r:System.Xaml.dll","/r:Microsoft.CSharp.dll","/r:$net\WPF\UIAutomationClient.dll","/r:$net\WPF\UIAutomationTypes.dll")
 $core = @('src\SevenZip.cs','src\Archive.cs','src\ArchiveEdit.cs','src\ArchiveRepack.cs','src\ArchiveCover.cs','src\ArchiveLaunch.cs','src\OutputPlan.cs','src\Volumes.cs','src\RustZip.cs','src\ZipNames.cs','src\Performance.cs','src\Storage.cs','src\Transfer.cs')
-$updates = @('/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll','/r:System.IO.Compression.dll','src\Releases.cs','src\UpdateFiles.cs','src\UpdateHelper.cs','src\Updates.cs')
+$updates = @('/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll','/r:System.IO.Compression.dll','src\Releases.cs','src\UpdateFiles.cs','src\InstallRecord.cs','src\UpdateHelper.cs','src\Updates.cs')
 $app = $core + $updates + @('src\App.cs','src\Navigation.cs','src\Launch.cs','src\FileView.cs','src\DragOut.cs','src\DropLocation.cs','src\ArchiveBar.cs','src\Editing.cs','src\Repack.cs','src\Attach.cs','src\Preview.cs','src\Theme.cs','src\Preferences.cs','src\OperationDefaults.cs','src\Extraction.cs','/resource:src\Preferences.xaml,Preferences.xaml','src\Batch.cs','src\Associations.cs','src\DefaultNavigation.cs','src\Formats.cs','src\Explorer.cs','src\ExplorerDialog.cs','src\Dialogs.cs','src\Vault.cs','src\VaultDialogs.cs')
 function Assert-ProcessExit {
     if ($LASTEXITCODE -ne 0) {throw "Process failed with exit code $LASTEXITCODE"}
@@ -132,13 +132,36 @@ $sysroot=(& rustc --print sysroot)
 Assert-ProcessExit
 Copy-Item -LiteralPath "$sysroot\share\doc\rust\COPYRIGHT-library.html" -Destination "$dist\licenses" -Force
 Compress-Archive -LiteralPath $dist -DestinationPath $package -Force
-Get-FileHash -LiteralPath $package | Format-List
+$setup = "dist\MoaZip-$version-setup-x64.exe"
+$setupSources = @('/r:System.Net.Http.dll','/r:System.Runtime.Serialization.dll','/r:System.IO.Compression.dll',
+    '/win32icon:src\Moa.ico','src\Setup.cs','src\SetupWindow.cs','src\InstallRecord.cs','src\Releases.cs',
+    'src\UpdateFiles.cs','src\Formats.cs','build\Payload.cs')
+$zipHash = (Get-FileHash -LiteralPath $package).Hash
+function Write-SetupMetadata([string]$Tool) {
+    @"
+[assembly: System.Reflection.AssemblyVersion("$version.0")]
+namespace Moa { internal static class Payload {
+    internal const string Zip="$zipHash",Tool="$Tool";
+} }
+"@ | Set-Content -LiteralPath build\Payload.cs -Encoding utf8NoBOM
+}
+Write-SetupMetadata ''
+& $compiler @flags @wpf /target:winexe /define:UNINSTALL /out:build\Uninstall.exe @setupSources
+Assert-ProcessExit
+Write-SetupMetadata (Get-FileHash -LiteralPath build\Uninstall.exe).Hash
+& $compiler @flags @wpf /target:winexe "/resource:$package,MoaZip.zip" /resource:build\Uninstall.exe,Uninstall.exe "/out:$setup" @setupSources
+Assert-ProcessExit
+Get-FileHash -LiteralPath $package,$setup | Format-List
 if ($Test) {
     & $compiler @flags @wpf /define:UPDATE_HTTP_TEST /out:build\UpdateTest.exe /main:UpdateTest (Get-MarkupResource 'UpdateTest') @app tests\UpdateTest.cs
+    Assert-ProcessExit
+    & $compiler @flags @wpf /define:SETUP_TEST /out:build\SetupTest.exe @setupSources tests\SetupTest.cs
     Assert-ProcessExit
     $oldZip = 'dist\MoaZip-2.12.0-win-x64.zip'
     $fixtures = @($package)
     if (Test-Path -LiteralPath $oldZip) { $fixtures += $oldZip }
+    & .\build\SetupTest.exe $setup @fixtures
+    Assert-ProcessExit
     & .\build\UpdateTest.exe @fixtures
     Assert-ProcessExit
     $previous = @{}

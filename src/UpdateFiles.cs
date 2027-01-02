@@ -45,7 +45,7 @@ namespace Moa {
                 assembly.Name!="MoaZip" || assembly.ProcessorArchitecture!=System.Reflection.ProcessorArchitecture.Amd64)
                 throw new InvalidDataException("실행 파일의 제품 또는 버전이 릴리스와 다릅니다.");
         }
-        internal static void Check(string root,Version version,bool exclusive=false,Dictionary<string,string> hashes=null) {
+        internal static void Check(string root,Version version,bool exclusive=false,Dictionary<string,string> hashes=null,Dictionary<string,string> actual=null) {
             Location(root);
             var expected=new HashSet<string>(Files.Concat(Folders),StringComparer.Ordinal);
             foreach(var folder in new[]{""}.Concat(Folders)) {
@@ -58,9 +58,14 @@ namespace Moa {
                     Plain(path);
                     if(Folders.Contains(name))continue;
                     Size(name,new FileInfo(path).Length);
-                    if(exclusive || hashes!=null) {
-                        using(var file=File.Open(path,FileMode.Open,exclusive?FileAccess.ReadWrite:FileAccess.Read,exclusive?FileShare.None:FileShare.Read))
-                            if(hashes!=null && Release.Hash(file)!=hashes[name])throw new InvalidDataException(LayoutError);
+                    if(exclusive || hashes!=null || actual!=null) {
+                        using(var file=File.Open(path,FileMode.Open,exclusive?FileAccess.ReadWrite:FileAccess.Read,exclusive?FileShare.None:FileShare.Read)) {
+                            if(actual!=null || hashes!=null) {
+                                string digest=Release.Hash(file);
+                                if(actual!=null)actual.Add(name,digest);
+                                if(hashes!=null && digest!=hashes[name])throw new InvalidDataException(LayoutError);
+                            }
+                        }
                     }
                 }
             }

@@ -20,42 +20,49 @@ $env:Path = "$env:CARGO_HOME\bin;$env:Path"
 
 ## 보관본과 실행 폴더
 
-빌드 스크립트는 vendor 파일의 해시를 확인하고 WPF 아이콘과 실행 파일을 만듭니다. 테스트를 생략하려면 `-Test`를 빼세요. 두 경우 모두 빌드와 ZIP 패키징이 성공하면 마지막에 실행 폴더를 갱신합니다.
+빌드 스크립트는 vendor 파일의 해시를 확인하고 WPF 아이콘과 실행 파일을 만듭니다. 테스트를 생략하려면 `-Test`를 빼세요. 두 경우 모두 빌드와 ZIP·설치형 패키징이 성공하면 마지막에 실행 폴더를 갱신합니다.
 
 - 평소 실행하거나 바로 가기로 지정할 경로는 `dist\Current\MoaZip.exe`입니다. 버전이 바뀌어도 경로는 같습니다.
-- 2.15.4 보관본은 `dist\2.15.4\MoaZip`과 `dist\MoaZip-2.15.4-win-x64.zip`입니다. 같은 버전을 다시 빌드하면 이 두 결과물이 갱신됩니다.
+- 2.16.0 보관본은 `dist\2.16.0\MoaZip`, `dist\MoaZip-2.16.0-win-x64.zip`, `dist\MoaZip-2.16.0-setup-x64.exe`입니다. 같은 버전을 다시 빌드하면 세 결과물이 갱신됩니다.
 - `deploy-current.ps1`은 별도 임시 폴더에 전체 파일을 복사하고 ZIP과 파일별 SHA-256을 대조합니다. 검증 후 기존 Current를 옮기고 새 폴더를 배치합니다. 교체 실패 시 기존 폴더를 복원합니다. Windows 파일 연결과 설정은 변경하지 않습니다.
 
 배치만 실패했다면 모아집과 파일을 사용하는 프로그램을 닫으세요. 탐색기가 DLL을 사용 중이면 탐색기를 다시 시작한 뒤 시도하세요. 양쪽 폴더에 개인 파일이나 정션을 두지 마세요. 추가 항목을 따로 보관하고 보관본과 ZIP이 일치하는지 확인한 후, PowerShell 7에서 해당 버전으로 배치만 재시도할 수 있습니다.
 
 ~~~powershell
-.\deploy-current.ps1 -Version 2.15.4
+.\deploy-current.ps1 -Version 2.16.0
 ~~~
 
-`-Test`는 `build` 아래 임시 사본으로 배치와 실패 시 보존을 검사합니다. 2.11 보관 폴더와 ZIP이 모두 있으면 28개에서 46개로 교체하는 검사도 자동으로 수행합니다. `.\tests\DeployCurrent.ps1 -Version 2.15.4 -PreviousVersion 2.11`로 이 검사만 다시 실행할 수 있습니다. 이후 배포 파일 구성이 달라지면 `deploy-current.ps1`의 허용 목록을 갱신하고 이전 버전의 Current도 인식하도록 호환성을 확인하세요.
+`-Test`는 `build` 아래 임시 사본으로 배치와 실패 시 보존을 검사합니다. 2.11 보관 폴더와 ZIP이 모두 있으면 28개에서 46개로 교체하는 검사도 자동으로 수행합니다. `.\tests\DeployCurrent.ps1 -Version 2.16.0 -PreviousVersion 2.11`로 이 검사만 다시 실행할 수 있습니다. 이후 배포 파일 구성이 달라지면 `deploy-current.ps1`의 허용 목록을 갱신하고 이전 버전의 Current도 인식하도록 호환성을 확인하세요.
+
+## 설치형 EXE
+
+- `build.ps1`은 포터블 ZIP과 작은 제거 프로그램을 리소스로 포함한 설치형을 만듭니다. 별도 설치 도구나 다운로드가 필요 없습니다. ZIP은 기존 46개 파일 그대로이며 `src\UpdateFiles.cs`에서 이름, 경로, SHA-256, 크기와 제품 버전을 확인합니다.
+- 현재 계정의 `%LOCALAPPDATA%\Programs\MoaZip` 아래 `app`에 설치합니다. `Uninstall.exe`는 그 옆에 두고 설치 기록은 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\MoaZip`에 씁니다. 설치 경로를 인수나 레지스트리에서 받지 않습니다. ZIP 업데이트는 이 설치본의 버전과 파일 해시도 함께 갱신합니다.
+- 개인 파일이나 변경된 앱 파일, 잠금, 재분석 지점과 기존 등록 충돌이 있으면 중단합니다. 교체 중 오류가 나면 이전 폴더와 바로가기를 복원합니다. 제거 전에 해당 설치본의 파일 연결과 탐색기 메뉴를 해제하세요. 실행 중인 제거 도구는 사용자 임시 폴더로 옮기며 Windows가 삭제를 보류하면 `MoaZip-임의번호.tmp` 파일이 남을 수 있습니다.
+- `-Test`에서는 `tests\SetupTest.cs`가 별도 임시 폴더와 독립 레지스트리 하이브로 설치, 취소, 재설치, 충돌, 해시 검증, 복원, 잠금과 제거를 검사합니다. 실제 앱을 설치하지 않습니다. `build\setup-install.png`와 `build\setup-remove.png`에서 창 본문을 확인하세요.
 
 ## GitHub 자동 배포
 
-저장소의 **Actions → 모아집 Windows 빌드 및 배포 → Run workflow**에서 선택한 커밋의 빌드와 패키지를 검증할 수 있습니다. 수동 실행, 워크플로를 처음 추가하는 푸시, 같은 버전의 `main` 푸시는 태그와 릴리스를 만들지 않습니다. 검증 결과와 SHA-256은 실행 요약에, 검증용 ZIP은 실행의 아티팩트에 7일간 남습니다. 아티팩트를 내려받으면 그 안에 배포 ZIP이 들어 있습니다.
+저장소의 **Actions → 모아집 Windows 빌드 및 배포 → Run workflow**에서 선택한 커밋의 빌드와 패키지를 검증할 수 있습니다. 수동 실행, 워크플로를 처음 추가하는 푸시, 같은 버전의 `main` 푸시는 태그와 릴리스를 만들지 않습니다. 검증 결과와 SHA-256은 실행 요약에, 검증용 ZIP과 설치형 EXE는 실행의 아티팩트에 7일간 남습니다. 아티팩트 안의 `MoaZip-X.Y.Z-artifact.zip`은 두 배포 파일을 작업 간에 전달하는 묶음입니다. 공개 릴리스에는 포터블 ZIP과 설치형 EXE만 올립니다.
 
 정식 배포 절차
 
 1. `build.ps1`의 `$version = 'X.Y.Z'`를 올리고 `src/App.cs`의 `AssemblyVersion("X.Y.Z.0")`, `engine/Cargo.toml`과 `engine/Cargo.lock`의 `moazip-core` 버전을 맞춥니다. 각 숫자는 앞자리 0 없이 0~65534 범위로 씁니다.
 2. `CHANGELOG.md`에 `## X.Y.Z` 제목을 한 번만 쓰고 한국어로 변경 내용을 적습니다. 다음 두 단계 제목 전까지의 본문이 릴리스 노트가 됩니다. 버전 뒤에 미공개 로컬판 표시가 붙은 제목은 제외합니다. 정식 항목 누락·중복 또는 빈 본문은 검증에 실패합니다.
 3. 변경을 함께 `choi0918out/MoaZip-Windows`의 `main`에 푸시합니다. 여러 커밋을 한 번에 보낼 때도 푸시 직전의 `main`과 마지막 커밋을 비교합니다. 버전이 올랐고 빌드·검증에 성공한 경우에만 해당 커밋을 가리키는 `vX.Y.Z` 태그를 만들고 초안을 등록합니다. 공개가 끝날 때까지 추가 푸시를 기다리세요.
-4. 실행 로그에서 최신 릴리스와 내려받은 ZIP의 해시 검증까지 통과했는지 확인합니다. 별도 PAT나 저장소 비밀 값은 필요 없습니다. 빌드에서는 읽기 권한만 사용하며 공개 작업에서만 내장 `GITHUB_TOKEN`에 `contents: write`를 부여합니다.
+4. 실행 로그에서 최신 릴리스와 내려받은 ZIP과 EXE의 해시 검증까지 통과했는지 확인합니다. 별도 PAT나 저장소 비밀 값은 필요 없습니다. 빌드에서는 읽기 권한만 사용하며 공개 작업에서만 내장 `GITHUB_TOKEN`에 `contents: write`를 부여합니다.
 
-Windows 실행기에서 Rust 1.101.0으로 `./build.ps1 -Test`를 실행하고, 앱의 `UpdateTest.exe --local`로 ZIP 내용과 실행 파일 버전을 검증합니다. 공개 작업은 같은 실행의 아티팩트를 내려받아 빌드 단계의 SHA-256과 대조합니다. 초안에는 `MoaZip-X.Y.Z-win-x64.zip` 한 개만 허용하며 GitHub가 계산한 SHA-256과 크기를 검사합니다. 공개 후에는 최신 릴리스 API와 공개 다운로드도 검사합니다. **로컬과 GitHub 실행기의 ZIP은 같은 소스에서도 바이트가 달라질 수 있습니다.** 공개 파일과 대조할 때는 해당 GitHub 실행에 기록된 배포 ZIP의 해시를 사용하세요. 로컬 ZIP이나 아티팩트 바깥쪽 압축 파일의 해시와 구분하세요.
+Windows 실행기에서 Rust 1.101.0으로 `./build.ps1 -Test`를 실행하고, 앱의 `UpdateTest.exe --local`로 ZIP 내용과 실행 파일 버전을 검증합니다. 빌드 단계에서는 두 배포 파일의 이름, 개수, 크기를 검사하고 묶음 ZIP을 만든 뒤 다시 풀어 원본과 SHA-256을 대조합니다. 공개 작업은 같은 실행의 묶음 ZIP 한 개만 받아 빌드 단계의 묶음 SHA-256을 먼저 검증합니다. 두 항목의 이름과 크기(각각 1바이트~64MiB)를 확인한 뒤 새 폴더에 고정된 이름으로 추출합니다. 중복 항목과 연결된 경로는 거부합니다. 초안에는 `MoaZip-X.Y.Z-win-x64.zip`과 `MoaZip-X.Y.Z-setup-x64.exe` 두 개만 허용하며 각각 GitHub가 계산한 SHA-256과 크기를 검사합니다. 공개 후에는 최신 릴리스 API와 두 파일의 공개 다운로드도 검사합니다. **로컬과 GitHub 실행기의 ZIP과 EXE는 같은 소스에서도 바이트가 달라질 수 있습니다.** 공개 파일과 대조할 때는 해당 GitHub 실행에 기록된 각 파일의 해시를 사용하세요. 로컬 ZIP, 전달용 묶음 ZIP, 아티팩트 바깥쪽 압축 파일의 해시와 구분하세요.
 
 README 다운로드 링크
 
 - 버전이 바뀌어도 저장소의 `README.md` 제목과 맨 위 다운로드 주소는 미리 고치지 않습니다. 새 기능 설명은 평소처럼 수정하세요. 빌드할 때 `.github/scripts/ReleaseReadme.ps1`이 배포 ZIP에 들어갈 사본에만 새 버전을 적용합니다.
-- 제목 `# 모아집 X.Y.Z` 바로 아래에 `### [⬇ 모아집 다운로드 (Windows x64 · ZIP)](https://github.com/choi0918out/MoaZip-Windows/releases/download/vX.Y.Z/MoaZip-X.Y.Z-win-x64.zip)` 형식을 유지하세요. 제목과 다운로드 링크의 형식이 잘못됐거나 중복되면 빌드에서 알려 줍니다.
+- 제목 바로 아래의 공식 다운로드 링크를 유지하세요. 기존 ZIP 한 줄은 첫 배포 때 설치형 EXE와 포터블 ZIP 두 줄로 자동 변환됩니다. 이후에는 두 링크를 함께 갱신합니다. 버전이나 주소가 잘못됐거나 중복되면 빌드에서 알려 줍니다.
 - 정식 릴리스 공개와 다운로드 검증에 성공하면 기존 공개 작업이 `main`의 README 제목과 직접 링크를 한 번에 갱신합니다. 같은 버전이면 추가 커밋을 만들지 않습니다. 태그는 빌드한 커밋에 남고 `main`은 README 커밋만큼 앞설 수 있습니다. 다음 작업 전에 변경 내용을 확인하고 로컬 작업 트리가 깨끗하면 `git pull --ff-only origin main`으로 동기화하세요.
 
 실패 시 대처
 
-- **공개 완료 후 README 갱신만 실패한 경우** 최신 릴리스와 `main`을 먼저 확인하세요. 다른 커밋이 올라오면 자동 갱신은 덮어쓰지 않고 중단합니다. 릴리스를 다시 만들 필요 없이 최신 버전의 제목과 공식 ZIP 주소만 README에 반영하세요. 저장소에서 직접 커밋을 제한한다면 문서 변경을 검토 후 병합하세요.
+- **공개 완료 후 README 갱신만 실패한 경우** 최신 릴리스와 `main`을 먼저 확인하세요. 다른 커밋이 올라오면 자동 갱신은 덮어쓰지 않고 중단합니다. 릴리스를 다시 만들 필요 없이 최신 버전의 제목과 공식 ZIP·EXE 주소만 README에 반영하세요. 저장소에서 직접 커밋을 제한한다면 문서 변경을 검토 후 병합하세요.
 
 - 일시적인 빌드·네트워크 오류로 태그 생성 전에 실패했다면 해당 커밋이 여전히 `main` 끝인지 확인한 후 원래 푸시 실행에서 **Re-run all jobs**를 선택합니다. 권한 오류는 저장소의 Actions 설정과 태그 보호 규칙을 확인하세요.
 - 코드를 고쳐 같은 버전으로 다시 푸시하면 검증만 수행합니다. 수정본을 배포하려면 다음 정식 버전과 변경 기록을 함께 푸시하세요. 수동 실행으로 공개를 강제할 수 없습니다.
@@ -72,7 +79,7 @@ README 다운로드 링크
 - `src\UpdateFiles.cs`가 정해진 46개 파일과 버전, 재분석 지점, 잠금 및 압축 해제 후 파일별 해시를 검사합니다. `dist\버전\MoaZip`은 교체하지 않습니다. 창이 실제로 닫히고 부모가 종료된 후에만 기존 폴더를 백업하고 새 폴더로 교체합니다. 시작 실패 시 복원하고 시작 응답이 늦으면 백업을 남깁니다. 배포 구성 변경 시 이 허용 목록과 `deploy-current.ps1`을 함께 검토하세요.
 - `-Test`에서 `tests\UpdateTest.cs`가 모의 HTTP 전송, 잘못된 태그·주소·해시·ZIP과 실행 파일 버전 거부를 검사합니다. 2.12.0 ZIP이 있으면 잠금·추가 파일 보호, 실제 교체·복원도 검사합니다. 외부 네트워크가 필요한 별도 검사는 일반 Windows 사용자 세션에서 `.\build\UpdateTest.exe --online`을 실행합니다. 미리 받은 공식 응답과 ZIP은 `.\build\UpdateTest.exe --local 응답.json 배포.zip`으로 검사합니다. 두 검사 모두 실제 앱을 교체하지 않습니다.
 - `.\build\Interaction.exe --associations`는 임시 설정과 모의 HTTP로 업데이트 화면·저장·취소·초기화·재실행·수동 요청과 연결 설정을 확인하며 `build\updates212-light.png`와 `build\updates212-dark.png`에 화면을 남깁니다.
-- 도우미 격리 검사는 `.\tests\UpdateHost.ps1 -Package dist\MoaZip-2.15.4-win-x64.zip`으로 실행합니다. 임시 폴더에서만 테스트용 3.0.0과 3.0.1 실행 파일을 사용합니다.
+- 도우미 격리 검사는 `.\tests\UpdateHost.ps1 -Package dist\MoaZip-2.16.0-win-x64.zip`으로 실행합니다. 임시 폴더에서만 테스트용 3.0.0과 3.0.1 실행 파일을 사용합니다.
 
 ## 구성과 기능 테스트
 
@@ -113,7 +120,7 @@ README 다운로드 링크
 
 ## 기본 앱과 더블클릭
 
-- 표시 버전은 2.15.4, 어셈블리는 2.15.4.0, Rust 패키지는 2.15.4입니다. 배포용 실행 파일만 MOAZIP_RELEASE를 정의합니다. 테스트 빌드는 기본적으로 파일 연결과 탐색기 메뉴 모두 build 아래의 [독립적인 임시 레지스트리 하이브](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regloadappkeyw)만 허용합니다. Windows 설정 실행과 기본 앱 조회는 테스트용 함수로 대체합니다.
+- 표시 버전은 2.16.0, 어셈블리는 2.16.0.0, Rust 패키지는 2.16.0입니다. 배포용 실행 파일만 MOAZIP_RELEASE를 정의합니다. 테스트 빌드는 기본적으로 파일 연결과 탐색기 메뉴 모두 build 아래의 [독립적인 임시 레지스트리 하이브](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-regloadappkeyw)만 허용합니다. Windows 설정 실행과 기본 앱 조회는 테스트용 함수로 대체합니다.
 - src\Associations.cs에서 선택한 확장자의 ProgID와 OpenWithProgids, Capabilities를 등록합니다. 기본 앱은 설정용 파일 속성에서 사용자가 변경합니다. 보조 버튼을 누르면 [Windows 설정](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-default-apps-settings)을 엽니다. Windows 10은 기본 앱 페이지, Windows 11은 registeredAppUser를 사용합니다. 창 복귀와 새로 고침 시 AssocQueryString으로 실제 연결과 실행 경로를 다시 확인합니다.
 - Windows 10에서 보조 버튼을 누르면 src\DefaultNavigation.cs가 백그라운드 스레드에서 UI Automation으로 파일 형식별 목록을 탐색합니다. 설정 창의 포커스와 프로세스, 정확한 확장자와 해당 행의 버튼을 확인합니다. 최대 9초 동안만 새 동작을 요청하며 앱 선택과 확정은 사용자가 합니다. 자동 이동은 Windows가 제공하는 접근성 정보에 따라 제한될 수 있습니다.
 - tests\Icon.cs가 Formats.Extensions의 18개 형식에 맞춰 테스트 및 배포 폴더에 Associations\MoaZip-Default.*를 만듭니다. 배포 검사에서는 2.11.1부터 이 경로의 파일만 크기가 0이어야 합니다. 기존 배포본의 파일 목록과 새 배포본의 파일 목록을 따로 검사합니다.

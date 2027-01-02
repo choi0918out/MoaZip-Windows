@@ -132,7 +132,13 @@ namespace Moa {
                     Console.WriteLine("READY");Console.Out.Flush();
                     if(input.ReadByte()!=1 || !parent.WaitForExit(30000))return;
                     committed=true;
-                    string backup=UpdateFiles.Apply(root,stage,Release.Current,release.Number,hashes,()=>Restart(root));
+                    Func<bool> restart=()=>Restart(root);
+#if MOAZIP_RELEASE
+                    string home=InstallRecord.Home;
+                    if(String.Equals(root,Path.Combine(home,"app"),StringComparison.OrdinalIgnoreCase))
+                        restart=()=>InstallRecord.Restart(Microsoft.Win32.Registry.CurrentUser,home,release.Number,hashes,()=>Restart(root));
+#endif
+                    string backup=UpdateFiles.Apply(root,stage,Release.Current,release.Number,hashes,restart);
 #if UPDATE_TEST
                     if(backup!=null)UpdateHost.Trace("backup "+backup);
 #else
