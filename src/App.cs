@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("모아집")]
 [assembly: AssemblyProduct("모아집")]
-[assembly: AssemblyVersion("2.15.3.0")]
+[assembly: AssemblyVersion("2.15.4.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace Moa {
     internal partial class App {
@@ -28,6 +28,7 @@ namespace Moa {
         Archive archive;
         CoverSource cover;
         CancellationTokenSource coverLoad;
+        DataGridLength originalSizeWidth,originalDateWidth;
         string secret;
         int mode; // 0 start, 1 browse, 2 compose, 3 batch
         CancellationTokenSource active;
@@ -92,7 +93,13 @@ namespace Moa {
             C<RadioButton>("PictureExt").Checked+=delegate{CoverHint();};
             C<RadioButton>("ZipExt").Checked+=delegate{CoverHint();};
             C<DockPanel>("BrowserBody").SizeChanged+=delegate(object sender,SizeChangedEventArgs e) {
-                C<Border>("CoverPanel").Height=Math.Min(252,Math.Max(122,Math.Round(e.NewSize.Height*.56)));
+                var panel=C<Border>("CoverPanel");
+                panel.Height=e.NewSize.Height;
+                panel.Width=Math.Min(294,Math.Max(274,e.NewSize.Width*.34));
+                bool compact=e.NewSize.Height<260;
+                Visible("CoverFile",!compact);
+                Grid.SetRow(Btn("RemoveCover"),compact?2:0);
+                Btn("RemoveCover").Margin=compact?new Thickness(0,5,0,5):new Thickness(0,0,0,6);
             };
             Window.Closed+=delegate{if(coverLoad!=null)coverLoad.Cancel();};
             On("Save",Save);
@@ -235,6 +242,19 @@ namespace Moa {
             var status=Text("CoverStatus");
             preview.Source=null;
             status.Text="";status.ToolTip=null;
+            if(cover==null && source!=null) {
+                originalSizeWidth=table.Columns[1].Width;
+                originalDateWidth=table.Columns[3].Width;
+                table.Columns[1].Width=new DataGridLength(86);
+                table.Columns[3].Width=new DataGridLength(132);
+                table.FontSize=13;
+                table.Resources["CellInset"]=new Thickness(6,0,6,0);
+            } else if(cover!=null && source==null) {
+                table.Columns[1].Width=originalSizeWidth;
+                table.Columns[3].Width=originalDateWidth;
+                table.FontSize=14;
+                table.Resources["CellInset"]=new Thickness(12,0,12,0);
+            }
             cover=source;
             var split=C<ComboBox>("Split");
             if(cover!=null)split.SelectedIndex=0;
@@ -270,7 +290,9 @@ namespace Moa {
         void CoverHint() {
             string ext=C<ComboBox>("Format").SelectedIndex==1?".7z":".zip";
             C<RadioButton>("ZipExt").Content="압축 파일 ("+ext+")";
-            Text("CoverHint").Text=C<RadioButton>("PictureExt").IsChecked==true?
+            bool picture=C<RadioButton>("PictureExt").IsChecked==true;
+            Text("CoverHint").Text=picture?"안 열리면 "+ext+"로 바꿔 보세요.":"일부 앱에서는 열리지 않을 수 있습니다.";
+            Text("CoverHint").ToolTip=picture?
                 "다른 압축 앱에서는 확장자를 "+ext+"로 바꿔야 할 수 있습니다.":
                 "이미지와 "+ext.Substring(1).ToUpperInvariant()+"을 함께 저장합니다. 일부 앱에서는 열리지 않을 수 있습니다.";
         }
@@ -352,6 +374,7 @@ namespace Moa {
             return (SingleStream && C<CheckBox>("Bundle").IsChecked!=true?"":"tar.")+(type==3?"zst":"lz4");
         }
         void Update() {
+            RefreshSide();
             Text("Status").ToolTip=null;
             if(mode==3){UpdateBatch();return;}
             if(mode==1 && appearance.Layout==2)UpdateInspector();
@@ -441,6 +464,9 @@ namespace Moa {
                 };
                 timer.Start();
                 try {
+                    StopSide();
+                    await sideWork;
+                    if(pending==null)source.Token.ThrowIfCancellationRequested();
                     // A password retry always starts a fresh job with the new secret.
                     var task=pending==null?Task.Run(()=>work(job)):pending.Work;
                     pending=null;
@@ -459,6 +485,7 @@ namespace Moa {
                   }
                 finally {
                     timer.Stop();Machine.Sample(true);active=null;source.Dispose(); Visible("Shade",false);C<Grid>("Shell").IsEnabled=true;
+                    if(!closing && mode==1)RefreshSide();
                     if(closing) Window.Close();
                 }
                 if(closing)return false;

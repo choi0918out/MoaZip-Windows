@@ -12,10 +12,16 @@ using System.Linq;
 using System.Text;
 class Render {
     static void Save(App app,string name,bool minimum=false) {
+        Save(app,name,minimum?new Size(800,518):new Size(920,606));
+    }
+    static Grid Arrange(App app,Size size) {
         var w=app.Window;
         var grid=(Grid)w.Content; grid.Background=w.Background;
-        var size=minimum?new Size(800,518):new Size(920,606);
         grid.Measure(size);grid.Arrange(new Rect(size));grid.UpdateLayout(); Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));grid.UpdateLayout();
+        return grid;
+    }
+    static void Save(App app,string name,Size size) {
+        var grid=Arrange(app,size);
         var img=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
         img.Render(grid);
         var png=new PngBitmapEncoder();
@@ -28,12 +34,44 @@ class Render {
             DispatcherPriority.Background,new Action(()=>System.Threading.Thread.Sleep(5)));
         if(!ready())throw new Exception("Timed out waiting for ZIP UI");
     }
-    static void CheckCoverBounds(Window w,Border panel) {
-        foreach(string name in new[]{"RemoveCover","ZipExt","PictureExt","CoverHint","CoverWarning"}) {
-            var item=(FrameworkElement)w.FindName(name);
-            var origin=item.TranslatePoint(new Point(),panel);
-            if(origin.X<4 || origin.Y<4 || origin.X+item.ActualWidth>panel.ActualWidth-4 || origin.Y+item.ActualHeight>panel.ActualHeight-4)
-                throw new Exception("이미지 설정 잘림 "+name);
+    static Rect Bounds(Window w,string name) {
+        var item=(FrameworkElement)w.FindName(name);
+        if(item.Visibility!=Visibility.Visible || item.ActualWidth<=0 || item.ActualHeight<=0)
+            throw new Exception("요소가 보이지 않음 "+name);
+        return new Rect(item.TranslatePoint(new Point(),(Grid)w.Content),item.RenderSize);
+    }
+    static void CheckCoverBounds(Window w,string path) {
+        var body=Bounds(w,"BrowserBody");
+        var panel=Bounds(w,"CoverPanel");
+        var list=Bounds(w,"ListFrame");
+        var settings=Bounds(w,"Settings");
+        if(panel.Left!=body.Left || panel.Bottom!=body.Bottom || panel.Right+8>list.Left ||
+            list.Top!=body.Top || list.Bottom!=body.Bottom || list.Right!=body.Right || list.Width<body.Width*.60 ||
+            settings.Width!=body.Width || settings.Top<=body.Bottom || !settings.Contains(Bounds(w,"Save")))
+            throw new Exception("이미지와 목록 또는 압축 설정 배치");
+        var table=(DataGrid)w.FindName("List");
+        if(table.Columns[4].ActualWidth<80 || table.Columns.Where(c=>c.Visibility==Visibility.Visible).Sum(c=>c.ActualWidth)>table.ActualWidth+1)
+            throw new Exception("목록 가로 잘림");
+        var file=(TextBlock)w.FindName("CoverFile");
+        var frame=Bounds(w,"CoverFrame");
+        var preview=Bounds(w,"CoverPreview");
+        var zip=Bounds(w,"ZipExt");
+        var picture=Bounds(w,"PictureExt");
+        if(!frame.Contains(preview) || preview.Height<(body.Height<260?80:124) || preview.Width<134 ||
+            frame.Bottom>Bounds(w,"CoverLabel").Top || zip.Top<frame.Bottom || zip.Top!=picture.Top ||
+            zip.Width<118 || picture.Width<118 || zip.Height<30 || picture.Height<30 || zip.Right>=picture.Left ||
+            Bounds(w,"RemoveCover").Width<42 || (string)((Border)w.FindName("CoverFrame")).ToolTip!=path)
+            throw new Exception("이미지 크기 또는 저장 형식 배치 "+preview+" / "+panel);
+        var names=new[]{"CoverFrame","RemoveCover","CoverLabel","ZipExt","PictureExt","CoverHint","CoverWarning","CoverFile"};
+        if(file.Visibility==Visibility.Collapsed)names=names.Take(names.Length-1).ToArray();
+        panel.Inflate(-4,-4);
+        foreach(string name in names) {
+            Rect rect=Bounds(w,name);
+            if(!panel.Contains(rect) || names.Where(other=>other!=name).Select(other=>Rect.Intersect(rect,Bounds(w,other)))
+                .Any(overlap=>overlap.Width>0 && overlap.Height>0))throw new Exception("이미지 설정 잘림 또는 겹침 "+name);
+            var label=w.FindName(name) as TextBlock;
+            if(label!=null && label!=file && LayoutInformation.GetLayoutClip(label)!=null)
+                throw new Exception("안내 문구 잘림 "+name);
         }
     }
     static void CoverLandscape(string path) {
@@ -62,11 +100,11 @@ class Render {
             var preview=(Image)w.FindName("CoverPreview");
             var status=(TextBlock)w.FindName("CoverStatus");
             var save=(Button)w.FindName("Save");
-            var list=(Border)w.FindName("ListFrame");
             var pick=(Button)w.FindName("PickCover");
-            string data=Path.Combine(root,"여행 메모.txt");
-            File.WriteAllText(data,"안녕");
-            app.Switch(2);format.SelectedIndex=0;app.Receive(new[]{data});
+            string[] data=new[]{"여행 메모","준비물","교통편","숙소 정보","여행 경비","첫날 일정","맛집 목록","해변 산책",
+                "요트 체험","기념품","마지막 날에 방문했던 장소와 다시 가고 싶은 곳","돌아오는 길"}.Select(n=>Path.Combine(root,n+".txt")).ToArray();
+            foreach(string name in data)File.WriteAllText(name,Path.GetFileNameWithoutExtension(name));
+            app.Switch(2);format.SelectedIndex=0;app.Receive(data);
             if(panel.Visibility!=Visibility.Collapsed || pick.Visibility!=Visibility.Visible || app.Suffix()!="zip")throw new Exception("ZIP 기본값");
             var jpg=Path.Combine(root,"여행 사진으로 남긴 마지막 날의 기록과 아주 긴 제목 - 해변과 여름 하늘, 그리고 바다 위에 떠 있는 작은 배.jpeg");
             var webp=Path.Combine(root,"산과 호수.webp");
@@ -89,16 +127,22 @@ class Render {
             File.WriteAllText(bad,"not an image");
             foreach(var mode in new[]{ColorMode.Dark,ColorMode.Light}) {
                 app.appearance.Mode=mode;app.appearance.Apply(w);
+                var sizes=new[]{new Size(920,740),new Size(920,606),new Size(800,518)};
+                var plain=sizes.Select(size=>{Arrange(app,size);return Bounds(w,"ListFrame");}).ToArray();
+                var table=(DataGrid)w.FindName("List");
+                var width=table.Columns[1].ActualWidth;
+                var date=table.Columns[3].ActualWidth;
                 app.SetCover(new CoverSource(jpg));
                 if(zip.IsChecked!=true || panel.Visibility!=Visibility.Visible || app.Suffix()!="zip")throw new Exception("ZIP 저장");
                 Wait(()=>preview.Source!=null);
                 var photo=(BitmapSource)preview.Source;
                 if(photo.PixelWidth!=512 || photo.PixelHeight!=288)throw new Exception("JPEG 비율");
-                Save(app,"cover2151-"+mode);
-                CheckCoverBounds(w,panel);
-                if(list.ActualHeight<110 || preview.ActualHeight<120 || !save.IsEnabled)throw new Exception("일반 창 배치");
-                Save(app,"cover2151-min-"+mode,true);
-                CheckCoverBounds(w,panel);
+                for(int i=0;i<sizes.Length;i++) {
+                    var size=sizes[i];
+                    Save(app,"cover2154-"+size.Width+"x"+size.Height+"-"+mode,size);
+                    CheckCoverBounds(w,jpg);
+                    if(Bounds(w,"ListFrame").Height!=plain[i].Height || !save.IsEnabled)throw new Exception("목록 높이 변경");
+                }
                 picture.IsChecked=true;
                 if(app.Suffix()!="jpeg")throw new Exception("JPEG 확장자");
                 app.SetCover(new CoverSource(png));
@@ -119,21 +163,28 @@ class Render {
                 lake.CopyPixels(new Int32Rect(0,0,1,1),sky,4,0);
                 if(!sky.SequenceEqual(new byte[]{250,219,137,200}))throw new Exception("WebP 투명도");
                 using(File.Open(webp,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){}
-                Save(app,"cover2151-WebP-"+mode,true);
-                CheckCoverBounds(w,panel);
-                if(panel.ActualWidth<500 || list.ActualHeight<80 || pick.ActualWidth<70 || !save.IsEnabled || save.ActualWidth<100 || preview.ActualHeight<90)throw new Exception("최소 창 배치");
+                Save(app,"cover2154-WebP-"+mode,true);
+                CheckCoverBounds(w,webp);
+                if(pick.ActualWidth<70 || !save.IsEnabled || save.ActualWidth<100)throw new Exception("최소 창 배치");
                 zip.IsChecked=true;
                 if(app.Suffix()!="zip" || picture.IsChecked==true)throw new Exception("ZIP으로 변경");
                 picture.IsChecked=true;
                 ((Button)w.FindName("RemoveCover")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if(preview.Source!=null || panel.Visibility!=Visibility.Collapsed || app.Suffix()!="zip")throw new Exception("이미지 해제");
+                for(int i=0;i<sizes.Length;i++) {
+                    Arrange(app,sizes[i]);
+                    if(Bounds(w,"ListFrame")!=plain[i] || plain[i]!=Bounds(w,"BrowserBody") ||
+                        table.Columns[1].ActualWidth!=width || table.Columns[3].ActualWidth!=date)throw new Exception("목록 복원");
+                }
                 app.SetCover(new CoverSource(webp));format.SelectedIndex=1;
                 var split=(ComboBox)w.FindName("Split");
                 if(pick.Visibility!=Visibility.Visible || panel.Visibility!=Visibility.Visible || app.Suffix()!="7z" ||
                     split.IsEnabled || split.SelectedIndex!=0 || !zip.Content.ToString().Contains(".7z"))throw new Exception("7Z 이미지");
                 picture.IsChecked=true;
                 if(app.Suffix()!="webp")throw new Exception("7Z 이미지 확장자");
-                CheckCoverBounds(w,panel);
+                Wait(()=>preview.Source!=null);
+                Arrange(app,sizes[2]);
+                CheckCoverBounds(w,webp);
                 format.SelectedIndex=2;
                 if(panel.Visibility!=Visibility.Collapsed || pick.Visibility!=Visibility.Collapsed)throw new Exception("TAR 이미지 제한");
                 format.SelectedIndex=0;
@@ -144,7 +195,78 @@ class Render {
                 catch(IOException){return false;}
             });
             Console.WriteLine("이미지 붙이기 및 해제, 교체, ZIP·7Z, 테마와 최소 크기 검사 통과");
+            CheckSide(root,jpg,webp,png);
         } finally {Directory.Delete(root,true);}
+    }
+    static void CheckSide(string root,string jpg,string webp,string png) {
+        string folder=Directory.CreateDirectory(Path.Combine(root,"여행 사진")).FullName;
+        string text=Path.Combine(root,"일정.txt"),other=Path.Combine(root,"지도.pdf");
+        File.WriteAllText(text,"첫날  해변 산책\n둘째 날  요트 체험\n셋째 날  등대 방문\n\n준비물\n카메라, 선크림, 수건\n\n"+String.Concat(Enumerable.Repeat("오전 9시 로비에서 만나요.\n",40)));
+        File.WriteAllText(other,"미지원 항목");
+        string photo=Path.Combine(root,"바다.jpeg");
+        File.Copy(jpg,photo);
+        File.Copy(photo,Path.Combine(folder,"여름.jpeg"));
+        string plain=Path.Combine(root,"여행 기록.zip"),covered=Path.Combine(root,"표지 포함.7z");
+        string bmp=Path.Combine(root,"보트.bmp"),gif=Path.Combine(root,"보트.gif");
+        using(var picture=new System.Drawing.Bitmap(photo)){
+            picture.Save(bmp,System.Drawing.Imaging.ImageFormat.Bmp);
+            picture.Save(gif,System.Drawing.Imaging.ImageFormat.Gif);
+        }
+        string[] files={folder,text,other,photo,webp,png,bmp,gif,Path.Combine(root,"손상.jpg")};
+        Archive.Create(files,plain,1,new Job());
+        Archive.CreateCovered(files,covered,1,new Job(),new CoverSource(webp),null,true);
+        var app=new App(null,Path.Combine(root,"performance.txt"));
+        var w=app.Window;
+        var table=(DataGrid)w.FindName("List");
+        var tree=(ListBox)w.FindName("FolderTree");
+        var image=(Image)w.FindName("SideImage");
+        var title=(TextBlock)w.FindName("SideTitle");
+        var body=(TextBlock)w.FindName("SideText");
+        var panel=(DockPanel)w.FindName("SidePanel");
+        Action<string> select=file=>table.SelectedItem=table.Items.Cast<Entry>().Single(x=>x.Name==Path.GetFileName(file));
+        app.appearance.Layout=1;app.appearance.Mode=ColorMode.Light;app.appearance.Apply(w);
+        app.Open(plain);Wait(()=>table.Items.Count==files.Length);
+        Arrange(app,new Size(920,606));
+        if(panel.Visibility!=Visibility.Collapsed || tree.ActualHeight!=Bounds(w,"FolderPane").Height)throw new Exception("폴더 영역 복원 "+tree.ActualHeight+" / "+Bounds(w,"FolderPane").Height+" / "+panel.Visibility);
+        select(text);select(other);select(photo);
+        Wait(()=>image.Source!=null && title.Text=="바다.jpeg");
+        Save(app,"side2154-photo-Light");
+        var left=Bounds(w,"FolderPane");
+        var side=Bounds(w,"SidePanel");
+        if(side.Top<Bounds(w,"FolderTree").Bottom || side.Height<left.Height*.35 || side.Height>left.Height*.45 ||
+            !side.Contains(Bounds(w,"SideImage")) || image.ActualWidth<140)throw new Exception("왼쪽 이미지 영역");
+        select(text);Wait(()=>body.Text.StartsWith("첫날"));
+        if(body.Text.Length>513 || image.Source!=null)throw new Exception("짧은 텍스트 미리보기");
+        Save(app,"side2154-text-Light",true);
+        foreach(var file in new[]{png,bmp,gif,webp}) {
+            select(file);
+            Wait(()=>image.Source!=null && title.Text==Path.GetFileName(file));
+        }
+        select(other);
+        if(panel.Visibility!=Visibility.Collapsed || image.Source!=null)throw new Exception("미지원 항목 전환");
+        app.Open(covered);Wait(()=>title.Text=="표지 이미지" && image.Source!=null);
+        app.appearance.Layout=2;app.appearance.Mode=ColorMode.Dark;app.appearance.Apply(w);app.ApplyFileLayout();
+        Save(app,"side2154-cover-Dark",true);
+        var cached=image.Source;
+        if(!Bounds(w,"SidePanel").Contains(Bounds(w,"SideImage")) || tree.ActualHeight<84)throw new Exception("최소 창 표지");
+        select(photo);Wait(()=>image.Source!=null && title.Text=="바다.jpeg");
+        Save(app,"side2154-photo-Dark",true);
+        select("손상.jpg");Wait(()=>title.Text=="표지 이미지" && image.Source==cached);
+        select(other);Wait(()=>title.Text=="표지 이미지" && image.Source!=null);
+        tree.SelectedIndex=1;
+        Wait(()=>table.Items.Count==1 && title.Text=="표지 이미지");
+        select("여름.jpeg");Wait(()=>title.Text=="여름.jpeg");
+        app.appearance.Layout=0;app.ApplyFileLayout();
+        if(panel.Visibility!=Visibility.Collapsed || image.Source!=null)throw new Exception("목록형 미리보기 해제");
+        app.Switch(0);
+        string secret=Path.Combine(root,"비밀번호.zip");
+        Archive.Create(new[]{text},secret,1,new Job{Secret="test"});
+        var locked=Archive.Open(secret,new Job());
+        if(locked.CanPreviewSelection(locked.Items.Single()))throw new Exception("암호화 항목은 자동 표시 금지");
+        var before=Archive.Open(plain,new Job());
+        File.SetLastWriteTimeUtc(plain,DateTime.UtcNow.AddMinutes(-2));
+        if(before.SelectionPreview(before.Items.Single(x=>x.Name=="일정.txt"),new Job())!=null)throw new Exception("변경된 원본");
+        Console.WriteLine("폴더 아래 사진·텍스트·7Z 표지, 빠른 선택·폴더 전환, 암호화·파일 변경 검사 통과");
     }
     static void CheckEncodings(App app) {
         var root=Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory,"build","preview-"+Guid.NewGuid().ToString("N"))).FullName;

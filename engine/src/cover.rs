@@ -1,7 +1,7 @@
 //! Decode a selected source in the worker. The caller holds the file open,
 //! checks the exact image boundary and copies the original bytes unchanged.
 use super::{BUFFER, OpenOptions, OpenOptionsExt, Path, Result};
-use std::io::{BufReader, Write};
+use std::io::{BufRead, BufReader, Seek, Write};
 use zune_jpeg::{JpegDecoder, zune_core::options::DecoderOptions};
 
 const LIMIT: usize = 256 << 20;
@@ -125,6 +125,21 @@ pub fn decode(path: &Path, preview: Option<&mut dyn Write>) -> Result<()> {
         return Err("256 MB 이하의 이미지를 선택해 주세요.".into());
     }
     let input = BufReader::with_capacity(BUFFER, file);
+    decode_input(path, input, preview, false)
+}
+
+pub fn decode_input(
+    path: &Path,
+    input: impl BufRead + Seek,
+    preview: Option<&mut dyn Write>,
+    from_archive: bool,
+) -> Result<()> {
+    let checked_size = |w: usize, h: usize, bytes| -> Result<usize> {
+        if from_archive && (w > 16384 || h > 16384 || w * h > 24_000_000) {
+            return Err(LARGE.into());
+        }
+        size(w, h, bytes)
+    };
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
@@ -138,7 +153,7 @@ pub fn decode(path: &Path, preview: Option<&mut dyn Write>) -> Result<()> {
             let mut decoder = JpegDecoder::new_with_options(input, options);
             decoder.decode_headers()?;
             let (w, h) = decoder.dimensions().ok_or(LARGE)?;
-            size(w, h, decoder.output_buffer_size())?;
+            checked_size(w, h, decoder.output_buffer_size())?;
             let pixels = decoder.decode()?;
             if let Some(out) = preview {
                 thumbnail(out, &pixels, w, h, decoder.exif().map(Vec::as_slice))?;
@@ -151,7 +166,7 @@ pub fn decode(path: &Path, preview: Option<&mut dyn Write>) -> Result<()> {
             }
             let mut reader = decoder.read_info()?;
             let info = reader.info();
-            let n = size(
+            let n = checked_size(
                 info.width as usize,
                 info.height as usize,
                 reader.output_buffer_size(),
@@ -179,7 +194,8 @@ pub fn decode(path: &Path, preview: Option<&mut dyn Write>) -> Result<()> {
             let mut decoder = image_webp::WebPDecoder::new(input)?;
             decoder.set_memory_limit(LIMIT);
             let (w, h) = decoder.dimensions();
-            let mut buf = vec![0; size(w as usize, h as usize, decoder.output_buffer_size())?];
+            let n = checked_size(w as usize, h as usize, decoder.output_buffer_size())?;
+            let mut buf = vec![0; n];
             if let Some(out) = preview {
                 decoder.read_image(&mut buf)?;
                 decoder.set_memory_limit(1 << 20);

@@ -641,6 +641,15 @@ fn run() -> Result<()> {
             1 => pack(&mut r, &mut w, &path)?,
             6 => cover::decode(&path, None)?,
             7 => cover::decode(&path, Some(&mut w))?,
+            8 => {
+                let n = u32_in(&mut r)? as usize;
+                if !(1..=32 << 20).contains(&n) {
+                    return Err("이미지 미리보기 크기 제한을 초과했습니다.".into());
+                }
+                let mut data = vec![0; n];
+                r.read_exact(&mut data)?;
+                cover::decode_input(&path, io::Cursor::new(data), Some(&mut w), true)?;
+            }
             2..=5 => {
                 let f = OpenOptions::new().read(true).share_mode(1).open(&path)?;
                 let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, f))?;

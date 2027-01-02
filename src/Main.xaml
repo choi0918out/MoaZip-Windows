@@ -534,10 +534,12 @@
       </StackPanel>
      </Grid>
      <DockPanel Name="BrowserBody" Grid.Row="2">
-      <Border Name="CoverPanel" DockPanel.Dock="Bottom" Background="{DynamicResource Soft}" CornerRadius="8" Padding="8" Margin="0,10,0,0" Visibility="Collapsed" Height="122">
+      <Border Name="CoverPanel" DockPanel.Dock="Left" Background="{DynamicResource Soft}" CornerRadius="9" Padding="9" Margin="0,0,12,0" Visibility="Collapsed" Width="274" MaxHeight="368" VerticalAlignment="Bottom">
        <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="28*" MaxWidth="480"/><ColumnDefinition Width="72*"/></Grid.ColumnDefinitions>
-        <Border Background="{DynamicResource Surface}" CornerRadius="5" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock Name="CoverFile" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,56,6"/>
+        <Button Name="RemoveCover" Content="해제" HorizontalAlignment="Right" Padding="10,0" Height="26" FontSize="13" Margin="0,0,0,6" ToolTip="이미지를 빼고 일반 압축 파일로 저장합니다."/>
+        <Border Name="CoverFrame" Grid.Row="1" Background="{DynamicResource Surface}" CornerRadius="5" BorderBrush="{DynamicResource Line}" BorderThickness="1" ToolTip="{Binding ToolTip, ElementName=CoverFile}">
          <Grid>
           <Grid.Background>
            <DrawingBrush TileMode="Tile" ViewportUnits="Absolute" Viewport="0,0,16,16">
@@ -548,20 +550,15 @@
           <TextBlock Name="CoverStatus" TextAlignment="Center" FontSize="13" TextWrapping="Wrap" Margin="6,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
          </Grid>
         </Border>
-        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,0,4,0">
-         <DockPanel>
-          <Button DockPanel.Dock="Right" Name="RemoveCover" Content="해제" Padding="10,0" Height="26" FontSize="13" Margin="8,0,0,0" ToolTip="이미지를 빼고 일반 압축 파일로 저장합니다."/>
-          <TextBlock Name="CoverFile" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-         </DockPanel>
-         <DockPanel Margin="0,4,0,5">
-          <TextBlock Text="저장 형식" FontWeight="SemiBold" Margin="0,0,12,0" VerticalAlignment="Center"/>
-          <UniformGrid Rows="1" Columns="2">
-           <RadioButton Name="ZipExt" Style="{StaticResource CoverChoice}" Content="압축 파일 (.zip)" IsChecked="True" Margin="0,0,4,0"/>
-           <RadioButton Name="PictureExt" Style="{StaticResource CoverChoice}" Content="이미지" Margin="4,0,0,0"/>
-          </UniformGrid>
-         </DockPanel>
-         <TextBlock Name="CoverHint" FontSize="13" TextWrapping="Wrap"/>
-         <TextBlock Name="CoverWarning" Text="이미지는 암호화되지 않습니다. 편집 시 압축 데이터가 사라질 수 있습니다." TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
+        <TextBlock Name="CoverLabel" Grid.Row="2" Text="저장 형식" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,6,0,5"/>
+        <StackPanel Grid.Row="3">
+         <UniformGrid Rows="1" Columns="2" AutomationProperties.Name="저장 형식">
+          <RadioButton Name="ZipExt" Style="{StaticResource CoverChoice}" FontSize="13" Content="압축 파일 (.zip)" IsChecked="True" Margin="0,0,3,0"/>
+          <RadioButton Name="PictureExt" Style="{StaticResource CoverChoice}" FontSize="13" Content="이미지" Margin="3,0,0,0"/>
+         </UniformGrid>
+         <TextBlock Name="CoverHint" FontSize="12" Margin="0,6,0,0"/>
+         <TextBlock Name="CoverWarning" Text="이미지 암호화 안 됨 · 편집 시 손실 위험" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"
+                    ToolTip="이미지는 암호화되지 않습니다. 이미지를 편집하면 압축 데이터가 사라질 수 있습니다."/>
         </StackPanel>
        </Grid>
       </Border>
@@ -603,7 +600,13 @@
         <ColumnDefinition Width="*" MinWidth="270"/>
         <ColumnDefinition Width="Auto"/><ColumnDefinition Width="0"/>
        </Grid.ColumnDefinitions>
-       <DockPanel Name="FolderPane" Visibility="Collapsed">
+       <Grid Name="FolderPane" Visibility="Collapsed">
+        <Grid.RowDefinitions>
+         <RowDefinition Height="3*" MinHeight="84"/>
+         <RowDefinition Height="Auto"/>
+         <RowDefinition Height="0"/>
+        </Grid.RowDefinitions>
+        <DockPanel>
         <TextBlock Name="TreeHeading" Text="폴더 구조" Style="{StaticResource PaneHeading}" DockPanel.Dock="Top"/>
         <ListBox Name="FolderTree" BorderThickness="0" Background="{DynamicResource Surface}" Foreground="{DynamicResource Text}" FontSize="13"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True" VirtualizingStackPanel.VirtualizationMode="Recycling"
@@ -640,7 +643,29 @@
           </DataTemplate>
          </ListBox.ItemTemplate>
         </ListBox>
-       </DockPanel>
+        </DockPanel>
+        <GridSplitter Name="SideGrip" Grid.Row="1" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"
+                      Height="9" HorizontalAlignment="Stretch" Visibility="Collapsed" AutomationProperties.Name="미리보기 높이">
+         <GridSplitter.Template>
+          <ControlTemplate TargetType="GridSplitter">
+           <Grid Background="Transparent">
+            <Border Height="1" Background="{DynamicResource Line}"/>
+            <Border Name="Handle" Height="3" Width="32" Background="{DynamicResource Thumb}" CornerRadius="2"/>
+           </Grid>
+           <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Handle" Property="Background" Value="{DynamicResource AccentText}"/></Trigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate>
+         </GridSplitter.Template>
+        </GridSplitter>
+        <DockPanel Name="SidePanel" Grid.Row="2" Visibility="Collapsed" LastChildFill="True">
+         <TextBlock Name="SideTitle" DockPanel.Dock="Top" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="9,2,7,5"/>
+         <Grid Margin="7,0,7,3" ClipToBounds="True">
+          <Image Name="SideImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="이미지 미리보기"/>
+          <TextBlock Name="SideText" FontSize="12" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"/>
+         </Grid>
+        </DockPanel>
+       </Grid>
        <GridSplitter Name="FolderGrip" Grid.Column="1" Style="{StaticResource PaneGrip}" Visibility="Collapsed" AutomationProperties.Name="폴더 영역 너비"/>
        <DataGrid Name="List" Grid.Column="2" GridLinesVisibility="None">
         <DataGrid.RowStyle>

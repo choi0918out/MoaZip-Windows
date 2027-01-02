@@ -47,7 +47,7 @@ namespace Moa {
         }
         static bool Run(int mode,string path,List<Entry> items,Job job,Action<BinaryWriter> send,int codec,ZipNames names=null,Stream preview=null,Thumbnail thumbnail=null) {
             job.Token.ThrowIfCancellationRequested();
-            bool image=mode==6 || mode==7;
+            bool image=mode==6 || mode==7 || mode==8;
             long total=codec!=0 && mode!=1?new FileInfo(path).Length:items.Sum(e=>e.Size);
             var seen=codec!=0 && mode==2?new HashSet<string>(StringComparer.OrdinalIgnoreCase):null;
             var info=new ProcessStartInfo {FileName=Worker,WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory,
@@ -79,7 +79,7 @@ namespace Moa {
 #if BENCHMARK
                             if(tag==2) ZipBenchmark.Sample(p);
 #endif
-                            if(tag==9 && mode==7 && thumbnail!=null && thumbnail.Pixels==null) {
+                            if(tag==9 && (mode==7 || mode==8) && thumbnail!=null && thumbnail.Pixels==null) {
                                 thumbnail.Read(r);
                             } else if(tag==8 && mode==4 && preview!=null) {
                                 int count=r.ReadInt32();
@@ -159,6 +159,12 @@ namespace Moa {
                 image.Check(file);
                 Run(7,image.PathName,new List<Entry>(),job,null,0,thumbnail:result);
             }
+            if(result.Pixels==null)throw new InvalidDataException("이미지 미리보기를 받지 못했습니다.");
+            return result;
+        }
+        internal static Thumbnail PreviewImage(string extension,byte[] data,Job job) {
+            var result=new Thumbnail();
+            Run(8,"preview"+extension,new List<Entry>(),job,w=>{w.Write(data.Length);w.Write(data);},0,thumbnail:result);
             if(result.Pixels==null)throw new InvalidDataException("이미지 미리보기를 받지 못했습니다.");
             return result;
         }

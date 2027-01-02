@@ -3,6 +3,8 @@ using System.Linq;
 using System.IO;
 using System.Text;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -77,6 +79,67 @@ namespace Moa {
             }
         }
     }
+    public partial class Archive {
+        PreviewData cachedCover;
+        internal bool CanPreviewSelection(Entry item) {
+            if(item==null || item.Folder || item.Encrypted || protectedHeader || embedded!=null ||
+               Volumes.First(FileName) || item.Size<=0 || item.Packed>32L*1024*1024)return false;
+            var kind=PreviewData.Kind(item);
+            if(kind==PreviewKind.Text)return item.Size<=2L*1024*1024;
+            return item.Size<=32L*1024*1024 && (kind==PreviewKind.Photo ||
+                item.Name.EndsWith(".webp",StringComparison.OrdinalIgnoreCase));
+        }
+        internal PreviewData SelectionPreview(Entry item,Job job) {
+            job.Token.ThrowIfCancellationRequested();
+            if(item!=null && !CanPreviewSelection(item))return null;
+            // Solid archives may have to decode all preceding entries to reach one file.
+            if(item!=null && !(UsesRust?Codec==0:format==1)) {
+                long remaining=32L*1024*1024;
+                if(Length>64L*1024*1024)return null;
+                foreach(var entry in Items) {
+                    job.Token.ThrowIfCancellationRequested();
+                    if(entry.Folder)continue;
+                    if(entry.Size<0 || entry.Encrypted || (remaining-=entry.Size)<0)return null;
+                }
+            }
+            byte[] bytes;
+            string extension;
+            CheckParents(Path.GetDirectoryName(FileName));
+            NoLink(FileName);
+            using(var file=File.OpenRead(FileName)) {
+                if(!sourceIdentity.Same(file.SafeFileHandle) || file.Length!=Length || stamp!=File.GetLastWriteTimeUtc(FileName))
+                    return null;
+                if(item==null) {
+                    if(imageKind==null || imageStart<=0 || imageStart>32L*1024*1024)return null;
+                    if(cachedCover!=null)return cachedCover;
+                    extension="."+imageKind.ToLowerInvariant();
+                    bytes=new byte[(int)imageStart];
+                    int used=0;
+                    while(used<bytes.Length) {
+                        job.Token.ThrowIfCancellationRequested();
+                        int n=file.Read(bytes,used,Math.Min(bytes.Length-used,65536));
+                        if(n==0)throw new EndOfStreamException();
+                        used+=n;
+                    }
+                } else {
+                    extension=Path.GetExtension(item.Name).ToLowerInvariant();
+                    // WithReader refreshes format and cover metadata. Keep that state private.
+                    bytes=((Archive)MemberwiseClone()).PreviewBytes(item,job);
+                }
+            }
+            job.Token.ThrowIfCancellationRequested();
+            if(CoverSource.ImageKind(extension)!=null) {
+                var picture=App.CoverBitmap(RustZip.PreviewImage(extension,bytes,job));
+                picture.Freeze();
+                var result=new PreviewData{Picture=picture};
+                if(item==null)cachedCover=result;
+                return result;
+            }
+            var data=PreviewData.Decode(item,bytes);
+            if(data.Body!=null && data.Body.Length>512)data.Body=data.Body.Substring(0,512)+"…";
+            return data;
+        }
+    }
     internal partial class Prompt {
         internal static PasswordChoice InnerPassword(Window owner,string name,bool retry) {
             var p=new Prompt(owner,"내부 압축 파일 비밀번호","열기");
@@ -103,7 +166,70 @@ namespace Moa {
         int previewIndex;
         double zoom;
         bool fit;
+        Archive sideSource;
+        Entry sideItem;
+        CancellationTokenSource sideLoad;
+        Task sideWork=Task.CompletedTask;
+        GridLength sideHeight=new GridLength(2,GridUnitType.Star);
+        void ShowSide(PreviewData data,Entry item,bool keepSpace=false) {
+            bool show=data!=null || keepSpace;
+            var row=C<Grid>("FolderPane").RowDefinitions[2];
+            if(!show && row.Height.IsStar)sideHeight=row.Height;
+            if(show!=row.Height.IsStar)row.Height=show?sideHeight:new GridLength(0);
+            row.MinHeight=show?80:0;
+            Visible("SideGrip",show);
+            Visible("SidePanel",show);
+            Text("SideTitle").Text=data==null?"":item==null?"표지 이미지":item.Name;
+            Text("SideTitle").ToolTip=data==null?null:item==null?"압축 파일에 붙은 이미지":item.Relative;
+            C<Image>("SideImage").Source=data==null?null:data.Picture;
+            Text("SideText").Text=data==null?"":data.Body??"";
+        }
+        void StopSide(bool keepSpace=false) {
+            if(sideLoad!=null)sideLoad.Cancel();
+            if(sideSource!=null)ShowSide(null,null,keepSpace);
+            sideSource=null;sideItem=null;
+        }
+        void RefreshSide() {
+            var source=mode==1 && appliedLayout>0 && !closing && active==null && previewItem==null?archive:null;
+            var item=table.SelectedItems.Count==1?table.SelectedItem as Entry:null;
+            if(source==null || !source.CanPreviewSelection(item))item=null;
+            if(item==null && source!=null && source.CoverImage==null)source=null;
+            if(source==sideSource && item==sideItem)return;
+            // A fast startup open can finish before Application.Run installs the WPF context.
+            if(source!=null && SynchronizationContext.Current==null) {
+                Window.Dispatcher.BeginInvoke(new Action(RefreshSide));
+                return;
+            }
+            StopSide(source==sideSource && C<DockPanel>("SidePanel").Visibility==Visibility.Visible);
+            if(source==null)return;
+            sideSource=source;sideItem=item;
+            sideLoad=new CancellationTokenSource();
+            sideWork=LoadSide(source,item,sideLoad,sideWork);
+        }
+        async Task LoadSide(Archive source,Entry item,CancellationTokenSource pending,Task previous) {
+            using(pending)try {
+                await previous;
+                await Task.Delay(180,pending.Token);
+                var job=new Job{Token=pending.Token};
+                PreviewData data=null;
+                if(item!=null)try {
+                    data=await Task.Run(()=>source.SelectionPreview(item,job),pending.Token);
+                } catch(Exception) {pending.Token.ThrowIfCancellationRequested();}
+                if(data==null && source.CoverImage!=null) {
+                    item=null;
+                    data=await Task.Run(()=>source.SelectionPreview(null,job),pending.Token);
+                }
+                if(!pending.IsCancellationRequested && sideLoad==pending)ShowSide(data,item);
+            } catch(OperationCanceledException) {
+            } catch(Exception) {
+                // A passive preview must never ask for a password or interrupt navigation.
+                if(!pending.IsCancellationRequested && sideLoad==pending)ShowSide(null,null);
+            } finally {
+                if(sideLoad==pending)sideLoad=null;
+            }
+        }
         void SetupPreview() {
+            Window.Closed+=delegate{closing=true;StopSide();};
             On("PreviewItem",()=>OpenPreview(table.SelectedItem as Entry));
             On("OuterArchive",ReturnOutside);
             On("ExitPreview",()=>ClosePreview(true));
@@ -164,6 +290,7 @@ namespace Moa {
             Visible("PreviewPane",false);
             Visible("FileCommands",true);Visible("TitleBar",true);Visible("BrowserBody",true);
             ArrangeArchiveBar();
+            RefreshSide();
             if(focus) {
                 table.Focus();
                 if(table.SelectedItem!=null)table.ScrollIntoView(table.SelectedItem);

@@ -274,6 +274,7 @@ namespace Moa {
             ArrangeArchiveBar();
             SyncTree();
             UpdateInspector();
+            RefreshSide();
         }
         void UpdateInspector() {
             var fields=C<StackPanel>("Properties");
