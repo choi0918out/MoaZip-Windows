@@ -23,6 +23,10 @@ function git {
             Assert-Test ($args[1] -ceq "$($env:GITHUB_SHA):README.md") '배포 커밋의 README 확인'
             return $blobSha
         }
+        'log' {
+            Assert-Test (($args -join ' ') -ceq 'log -1 --format=%B HEAD') '현재 커밋 메시지 검사'
+            return $commitText
+        }
         'merge-base' { return }
         'ls-tree' { if ($hasWorkflow) { return '.github/workflows/release.yml' } }
         'show' {
@@ -140,7 +144,18 @@ try {
     $plan = Get-ReleasePlan
     Assert-Test ($plan.Publish -and $plan.Notes -ceq '- 배포 내용') '정식 버전 상승과 변경 기록 추출'
     $old = '2.12.0'
-    Assert-Test (!(Get-ReleasePlan).Publish) '동일 버전'
+    $retry = "MoaZip-Release-Retry: v2.12.0 $env:PUSH_BEFORE"
+    foreach ($commitText in @('일반 커밋', $retry.Replace('v2.12.0','v2.11.0'), $retry.Replace($env:PUSH_BEFORE,$env:GITHUB_SHA),
+            $retry.ToLowerInvariant(), " $retry", "$retry ", "$retry`n다른 줄")) {
+        Assert-Test (!(Get-ReleasePlan).Publish) '동일 버전 재시도 문구 불일치'
+    }
+    $commitText = @('같은 버전 수정', '', $retry, '')
+    $retryPlan = Get-ReleasePlan
+    Assert-Test ($retryPlan.Publish -and $retryPlan.Reason -match '재시도') '버전과 이전 커밋을 명시한 재시도'
+    $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
+    Assert-Test (!(Get-ReleasePlan).Publish) '수동 재시도 차단'
+    $env:GITHUB_EVENT_NAME = 'push'
+    Write-Host '동일 버전 재시도 문구와 이전 커밋 검증 통과'
     $old = '2.13.0'
     Assert-Rejected { Get-ReleasePlan } '하향'
     '테스트' | Set-Content ./dist/other.zip
@@ -215,11 +230,14 @@ try {
         Assert-Rejected { ConvertTo-ReleaseReadme ([Text.Encoding]::UTF8.GetBytes($invalid)) $plan.Version } 'README'
     }
     $old = '2.12.0'
+    $commitText = '일반 커밋'
     Assert-Rejected { Publish-MoaZip (Get-ReleasePlan) $packages } '배포 조건'
     Assert-Test (!$calls.Count) '검증 전용 실행에서 API 호출 차단'
+    Assert-Rejected { Publish-MoaZip $retryPlan $packages } '같거나 더 높은'
     Assert-Rejected { Publish-MoaZip $plan $packages } '같거나 더 높은'
     $existingTag = 'v2.11.1'
     $existingRelease = 'v2.13.0'
+    Assert-Rejected { Publish-MoaZip $retryPlan $packages } '같거나 더 높은'
     Assert-Rejected { Publish-MoaZip $plan $packages } '같거나 더 높은'
     $existingRelease = 'v2.11.1'
     $stale = $true

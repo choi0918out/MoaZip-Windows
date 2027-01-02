@@ -5,6 +5,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Text;
+using System.Runtime.InteropServices.ComTypes;
 using Microsoft.Win32;
 
 namespace Moa {
@@ -56,17 +58,37 @@ namespace Moa {
             if(!Exists(path))Directory.CreateDirectory(path);
             UpdateFiles.Plain(path);
         }
+        [ComImport,Guid("00021401-0000-0000-C000-000000000046")]
+        internal class ShellLink {}
+        [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface IShellLinkW {
+            void GetPath([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,int size,IntPtr data,uint flags);
+            void GetIDList(out IntPtr list);
+            void SetIDList(IntPtr list);
+            void GetDescription([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder text,int size);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+            void GetWorkingDirectory([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,int size);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string path);
+            void GetArguments([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder args,int size);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short key);
+            void SetHotkey(short key);
+            void GetShowCmd(out int command);
+            void SetShowCmd(int command);
+            void GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,int size,out int index);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path,int index);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path,uint reserved);
+            void Resolve(IntPtr window,uint flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+        }
         static void NewLink(string path,string target) {
-            object shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+            var shortcut=(IShellLinkW)new ShellLink();
             try {
-                dynamic shortcut=((dynamic)shell).CreateShortcut(path);
-                try {
-                    shortcut.TargetPath=target;
-                    shortcut.WorkingDirectory=Path.GetDirectoryName(target);
-                    shortcut.Description="모아집";
-                    shortcut.Save();
-                } finally {Marshal.FinalReleaseComObject(shortcut);}
-            } finally {Marshal.FinalReleaseComObject(shell);}
+                shortcut.SetPath(target);
+                shortcut.SetWorkingDirectory(Path.GetDirectoryName(target));
+                shortcut.SetDescription("모아집");
+                ((IPersistFile)shortcut).Save(path,true);
+            } finally {Marshal.FinalReleaseComObject(shortcut);}
         }
         // 파일 이름은 고정하고 직접 만든 바로가기와 해시가 일치할 때만 제거한다.
         void Shortcut(string folder,string name,bool want,Dictionary<string,object> values,Stack<Action> undo,List<string> discard) {

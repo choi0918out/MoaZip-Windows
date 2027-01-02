@@ -5,6 +5,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Text;
+using System.Runtime.InteropServices.ComTypes;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -22,6 +24,18 @@ class SetupTest {
         catch(InvalidDataException){return;}
         catch(OperationCanceledException){return;}
         throw new Exception("설치 검사에서 거부되지 않음");
+    }
+    static void CheckLink(string path,Setup setup) {
+        var shortcut=(Setup.IShellLinkW)new Setup.ShellLink();
+        try {
+            ((IPersistFile)shortcut).Load(path,0);
+            var target=new StringBuilder(32768);
+            var folder=new StringBuilder(32768);
+            shortcut.GetPath(target,target.Capacity,IntPtr.Zero,4);
+            shortcut.GetWorkingDirectory(folder,folder.Capacity);
+            Assert(String.Equals(target.ToString(),setup.Exe,StringComparison.OrdinalIgnoreCase));
+            Assert(String.Equals(folder.ToString(),setup.App,StringComparison.OrdinalIgnoreCase));
+        } finally {Marshal.FinalReleaseComObject(shortcut);}
     }
     static void Render(SetupWindow window,string name) {
         var panel=(FrameworkElement)window.Content;
@@ -42,7 +56,7 @@ class SetupTest {
         window.Close();
     }
     static void Run(RegistryKey user,string root,Assembly package,string[] args) {
-        string home=Path.Combine(root,"설치"),menu=Path.Combine(root,"시작"),desktop=Path.Combine(root,"바탕 화면");
+        string home=Path.Combine(root,"설치 Ω Ж"),menu=Path.Combine(root,"시작 Å"),desktop=Path.Combine(root,"바탕 화면 Ł");
         string start=Path.Combine(menu,"모아집.lnk"),link=Path.Combine(desktop,"모아집.lnk");
         var setup=new Setup(user,home,menu,desktop,root);
         var preview=new Setup(user,@"C:\Users\user\AppData\Local\Programs\MoaZip",menu,desktop,root);
@@ -73,8 +87,11 @@ class SetupTest {
         Reject(install);
         Assert(setup.Installed && File.Exists(setup.Exe) && File.ReadAllText(link)=="기존");
         File.Delete(link);
-        install();
+        System.Threading.Tasks.Task.Run(install).GetAwaiter().GetResult();
         Assert(setup.Desktop && File.Exists(link) && File.Exists(start));
+        CheckLink(start,setup);
+        CheckLink(link,setup);
+        Console.WriteLine("유니코드 시작 메뉴·바탕 화면 바로가기의 대상과 작업 폴더 확인 통과");
         Assert(Directory.GetFiles(setup.App,"*",SearchOption.AllDirectories).Length==46);
         var hashes=new Dictionary<string,string>();
         UpdateFiles.Check(setup.App,Release.Current,true,null,hashes);

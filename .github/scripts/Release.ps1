@@ -49,6 +49,16 @@ function Get-ReleasePlan {
             if ($version -lt $old) { throw "버전 하향 금지 ($old → $version)" }
             $publish = $version -gt $old
             $reason = if ($publish) { "정식 배포 대상 ($old → $version)" } else { '버전 유지, 검증 전용' }
+            if ($version -eq $old) {
+                $message = @(git log -1 --format=%B HEAD)
+                if ($LASTEXITCODE) { throw '재시도 커밋 확인 실패' }
+                # Git이 붙인 줄바꿈만 제외하고 마지막 줄 전체를 대소문자까지 대조한다.
+                $last = (($message -join "`n").TrimEnd([char]10) -split "`n")[-1]
+                if ($last.Equals("MoaZip-Release-Retry: v$version $before", [StringComparison]::Ordinal)) {
+                    $publish = $true
+                    $reason = "정식 배포 재시도 ($version)"
+                }
+            }
         } else { $reason = '워크플로 최초 도입, 검증 전용' }
     }
     return [pscustomobject]@{
