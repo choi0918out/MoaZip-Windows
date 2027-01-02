@@ -272,7 +272,7 @@ function Update-ReleaseReadme($Plan) {
     $result = Invoke-ReleaseApi 'graphql' POST @{
         query = 'mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }'
         variables = @{ input = @{
-            branch = @{ repositoryNameWithOwner = $repo; refName = 'main' }
+            branch = @{ repositoryNameWithOwner = $repo; branchName = 'main' }
             expectedHeadOid = $env:GITHUB_SHA
             message = @{ headline = "모아집 $($Plan.Version) README 다운로드 링크 갱신" }
             fileChanges = @{ additions = @(@{ path = 'README.md'; contents = $content }) }

@@ -1,6 +1,8 @@
-# 모아집 2.15.4
+# 모아집 2.16.0
 
-### [⬇ 모아집 다운로드 (Windows x64 · ZIP)](https://github.com/choi0918out/MoaZip-Windows/releases/download/v2.15.4/MoaZip-2.15.4-win-x64.zip)
+### [⬇ 모아집 다운로드 (Windows x64 · 설치형 EXE)](https://github.com/choi0918out/MoaZip-Windows/releases/download/v2.16.0/MoaZip-2.16.0-setup-x64.exe)
+
+### [⬇ 모아집 다운로드 (Windows x64 · 포터블 ZIP)](https://github.com/choi0918out/MoaZip-Windows/releases/download/v2.16.0/MoaZip-2.16.0-win-x64.zip)
 
 - **설치형 EXE**는 2.16.0부터 제공합니다. 실행 후 **설치**를 누르면 현재 계정의 시작 메뉴에 모아집이 추가됩니다. 바탕 화면 바로가기는 선택 사항입니다. 관리자 권한은 필요 없습니다.
 - **포터블 ZIP**은 한 폴더에 모두 풀고 **MoaZip.exe**를 실행하세요. 기존 포터블을 계속 사용해도 됩니다.

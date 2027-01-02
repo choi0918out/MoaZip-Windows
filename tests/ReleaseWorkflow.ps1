@@ -75,8 +75,11 @@ function Invoke-ReleaseApi($Path, $Method = 'GET', $Body, $Upload) {
         'GET contents/README.md?ref=main' { return $readme }
         'POST graphql' {
             $request = $Body.variables.input
+            $fields = $request.branch.Keys
+            Assert-Test ($fields.Count -eq 2 -and $fields -ccontains 'repositoryNameWithOwner' -and
+                $fields -ccontains 'branchName' -and $fields -notcontains 'refName') 'README 커밋 브랜치 필드 검증'
             Assert-Test ($Body.query -cmatch 'createCommitOnBranch' -and $request.expectedHeadOid -ceq $env:GITHUB_SHA -and
-                $request.branch.repositoryNameWithOwner -ceq $repo -and $request.branch.refName -ceq 'main') 'main 변경 방지'
+                $request.branch.repositoryNameWithOwner -ceq $repo -and $request.branch.branchName -ceq 'main') 'main 변경 방지'
             $files = $request.fileChanges.additions
             Assert-Test ($files.Count -eq 1 -and $files[0].path -ceq 'README.md' -and
                 $files[0].contents -ceq $expectedReadme) 'README 제목과 다운로드 링크만 갱신'
