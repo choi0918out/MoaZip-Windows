@@ -5,6 +5,8 @@ Set-Location -LiteralPath $PSScriptRoot
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler = "$net\csc.exe"
 $version = '2.15.4'
+. "$PSScriptRoot/.github/scripts/ReleaseReadme.ps1"
+$readme = ConvertTo-ReleaseReadme (Get-Content -LiteralPath ./README.md -AsByteStream -Raw) $version
 $dist = "dist\$version\MoaZip"
 $package = "dist\MoaZip-$version-win-x64.zip"
 New-Item -Path "build","$dist\licenses" -ItemType Directory -Force | Out-Null
@@ -106,7 +108,8 @@ if ($Test) {
 }
 & $compiler @flags @wpf /define:MOAZIP_RELEASE /target:winexe /win32icon:src\Moa.ico "/out:$dist\MoaZip.exe" (Get-MarkupResource 'MoaZip') @app
 Assert-ProcessExit
-Copy-Item -LiteralPath 'vendor\7z.dll','README.md' -Destination $dist -Force
+Copy-Item -LiteralPath 'vendor\7z.dll' -Destination $dist -Force
+[IO.File]::WriteAllBytes((Join-Path $PSScriptRoot "$dist\README.md"), $readme)
 Copy-Item -LiteralPath 'vendor\License.txt','vendor\copying.txt','vendor\7z2606-src.tar.xz' -Destination "$dist\licenses" -Force
 $meta = (& cargo metadata --format-version 1 --locked --filter-platform $triple --manifest-path $manifest | ConvertFrom-Json)
 Assert-ProcessExit

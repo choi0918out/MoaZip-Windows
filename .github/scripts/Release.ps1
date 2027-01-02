@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = 'choi0918out/MoaZip-Windows'
+. "$PSScriptRoot/ReleaseReadme.ps1"
 
 function Get-BuildVersion([string]$Source) {
     $lines = [regex]::Matches($Source, '(?m)^\s*\$version[ \t]*=[ \t]*''([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})''[ \t]*\r?$')
@@ -90,12 +91,13 @@ function Invoke-ReleaseApi([string]$Path, [string]$Method = 'GET', $Body, [strin
         Method = $Method; TimeoutSec = 120
         Uri = "https://api.github.com/repos/$repo/$Path"
     }
+    if ($Path -ceq 'graphql') { $options.Uri = 'https://api.github.com/graphql' }
     if ($Upload) {
         $options.Uri = "https://uploads.github.com/repos/$repo/$Path"
         $options.InFile = $Upload
         $options.ContentType = 'application/zip'
     } elseif ($Body) {
-        $options.Body = $Body | ConvertTo-Json -Compress
+        $options.Body = $Body | ConvertTo-Json -Depth 8 -Compress
         $options.ContentType = 'application/json; charset=utf-8'
     }
     Invoke-RestMethod @options
@@ -153,6 +155,42 @@ function Test-PublicDownload($Zip) {
     } finally { Remove-Item -LiteralPath $temp.FullName }
 }
 
+function Update-ReleaseReadme($Plan) {
+    $source = Get-Content -LiteralPath ./README.md -AsByteStream -Raw
+    $content = [Convert]::ToBase64String((ConvertTo-ReleaseReadme $source $Plan.Version))
+    $original = [Convert]::ToBase64String($source)
+    if ($content -ceq $original) {
+        Write-Host "README가 이미 $($Plan.Version) 버전입니다."
+        return
+    }
+    if ((Invoke-ReleaseApi 'git/ref/heads/main').object.sha -cne $env:GITHUB_SHA) {
+        throw '배포 도중 main이 변경되었습니다.'
+    }
+    $blob = git rev-parse "$($env:GITHUB_SHA):README.md"
+    if ($LASTEXITCODE -or $blob -cnotmatch '^[0-9a-f]{40}$') { throw '배포 커밋의 README blob 확인 실패' }
+    $file = Invoke-ReleaseApi 'contents/README.md?ref=main'
+    if ($file.type -cne 'file' -or $file.path -cne 'README.md' -or $file.encoding -cne 'base64' -or
+        $file.sha -cne $blob -or ($file.content -replace '\s', '') -cne $original) {
+        throw 'main의 README 내용 또는 blob SHA가 배포 커밋과 다릅니다.'
+    }
+    # 조회 직후에 다른 커밋이 올라와도 GitHub가 갱신을 원자적으로 거부하도록 한다.
+    $result = Invoke-ReleaseApi 'graphql' POST @{
+        query = 'mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }'
+        variables = @{ input = @{
+            branch = @{ repositoryNameWithOwner = $repo; refName = 'main' }
+            expectedHeadOid = $env:GITHUB_SHA
+            message = @{ headline = "모아집 $($Plan.Version) README 다운로드 링크 갱신" }
+            fileChanges = @{ additions = @(@{ path = 'README.md'; contents = $content }) }
+        } }
+    }
+    if ($result.PSObject.Properties['errors'] -and $result.errors) {
+        throw "GitHub README 커밋 거부 · $($result.errors[0].message)"
+    }
+    $oid = $result.data.createCommitOnBranch.commit.oid
+    if ($oid -cnotmatch '^[0-9a-f]{40}$' -or $oid -ceq $env:GITHUB_SHA) { throw 'README 커밋 확인 실패' }
+    Write-Host "README 갱신 완료 $oid"
+}
+
 function Publish-MoaZip($Plan, $Zip) {
     if (!$Plan.Publish -or !$env:GITHUB_TOKEN) { throw '배포 조건을 만족하지 않습니다.' }
     Assert-ReleaseTarget $Plan
@@ -176,10 +214,15 @@ function Publish-MoaZip($Plan, $Zip) {
             Assert-ReleaseAsset (Invoke-ReleaseApi 'releases/latest') $Plan $Zip $id $false
             Test-PublicDownload $Zip
             Write-Host "최신 릴리스와 다운로드 검증 완료 $($Plan.Tag) SHA-256 $($Zip.Hash)"
-            return
+            break
         } catch {
             if ($attempt -ge 5) { throw }
             Start-Sleep -Seconds 5
         }
+    }
+    try {
+        Update-ReleaseReadme $Plan
+    } catch {
+        throw "$($Plan.Tag) 공개 및 다운로드 검증 완료. README 자동 갱신 실패 · $($_.Exception.Message) 재배포하지 말고 최신 main의 README 제목과 다운로드 링크만 확인해 수정하세요."
     }
 }

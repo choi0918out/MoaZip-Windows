@@ -18,7 +18,11 @@ function Assert-Rejected([scriptblock]$Action, $Pattern) {
 function git {
     $script:LASTEXITCODE = 0
     switch ($args[0]) {
-        'rev-parse' { return $env:GITHUB_SHA }
+        'rev-parse' {
+            if ($args[1] -ceq 'HEAD') { return $env:GITHUB_SHA }
+            Assert-Test ($args[1] -ceq "$($env:GITHUB_SHA):README.md") '배포 커밋의 README 확인'
+            return $blobSha
+        }
         'merge-base' { return }
         'ls-tree' { if ($hasWorkflow) { return '.github/workflows/release.yml' } }
         'show' {
@@ -36,6 +40,7 @@ function Invoke-ReleaseApi($Path, $Method = 'GET', $Body, $Upload) {
         'GET git/matching-refs/tags/v' { return ,@(@{ ref = "refs/tags/$existingTag" }) }
         'GET releases?per_page=100&page=1' { return ,@(@{ id = 1; tag_name = $existingRelease }) }
         'GET git/ref/heads/main' {
+            if ($lateChange -and $calls.Contains('다운로드')) { return @{ object = @{ sha = '변경' } } }
             if ($stale -or ($changed -and $calls.Contains('POST releases'))) { return @{ object = @{ sha = '변경' } } }
             return $commit
         }
@@ -59,6 +64,17 @@ function Invoke-ReleaseApi($Path, $Method = 'GET', $Body, $Upload) {
             return
         }
         'GET releases/latest' { return $release }
+        'GET contents/README.md?ref=main' { return $readme }
+        'POST graphql' {
+            $request = $Body.variables.input
+            Assert-Test ($Body.query -cmatch 'createCommitOnBranch' -and $request.expectedHeadOid -ceq $env:GITHUB_SHA -and
+                $request.branch.repositoryNameWithOwner -ceq $repo -and $request.branch.refName -ceq 'main') 'main 변경 방지'
+            $files = $request.fileChanges.additions
+            Assert-Test ($files.Count -eq 1 -and $files[0].path -ceq 'README.md' -and
+                $files[0].contents -ceq $expectedReadme) 'README 제목과 다운로드 링크만 갱신'
+            if ($conflict) { return [pscustomobject]@{ errors = @(@{ message = '동시 변경' }) } }
+            return @{ data = @{ createCommitOnBranch = @{ commit = @{ oid = 'e' * 40 } } } }
+        }
         default { throw "예상하지 않은 API 호출 $Method $Path" }
     }
 }
@@ -135,7 +151,27 @@ try {
     $release = @{ id = 2; tag_name = $plan.Tag; draft = $true; prerelease = $false; assets = @($asset) }
     $existingTag = 'v2.12'
     $existingRelease = 'v2.11.1'
-    $stale = $changed = $badDownload = $false
+    $stale = $changed = $badDownload = $lateChange = $conflict = $false
+    $blobSha = 'c' * 40
+    $base = "https://github.com/$repo/releases/download"
+    $link = "### [⬇ 모아집 다운로드 (Windows x64 · ZIP)]($base/v2.11.1/MoaZip-2.11.1-win-x64.zip)"
+    $header = "# 모아집 2.11.1`r`n`r`n$link"
+    $tail = "`n`n한글 2.11.1 [이전 버전]($base/v2.11.1/MoaZip-2.11.1-win-x64.zip)"
+    $original = "`u{feff}$header$tail"
+    $updated = "`u{feff}$($header.Replace('2.11.1', '2.12.0'))$tail"
+    $expectedReadme = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($updated))
+    $original | Set-Content ./README.md -NoNewline -Encoding utf8NoBOM
+    $readme = @{
+        type = 'file'; path = 'README.md'; encoding = 'base64'; sha = $blobSha
+        content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original), 'InsertLineBreaks')
+    }
+    foreach ($invalid in @($link, '# 모아집 2.11.1', "$header`n$link", "$header`n# 모아집 2.11.1",
+            $header.Replace('github.com', 'example.org'), $header.Replace('/v2.11.1/', '/v2.10.0/'))) {
+        Assert-Rejected { ConvertTo-ReleaseReadme ([Text.Encoding]::UTF8.GetBytes($invalid)) $plan.Version } 'README'
+    }
+    $old = '2.12.0'
+    Assert-Rejected { Publish-MoaZip (Get-ReleasePlan) $zip } '배포 조건'
+    Assert-Test (!$calls.Count) '검증 전용 실행에서 API 호출 차단'
     Assert-Rejected { Publish-MoaZip $plan $zip } '같거나 더 높은'
     $existingTag = 'v2.11.1'
     $existingRelease = 'v2.13.0'
@@ -153,14 +189,41 @@ try {
     $release.assets = @($asset)
     $asset.digest = 'sha256:0'
     Assert-Rejected { Publish-MoaZip $plan $zip } '불일치'
-    Assert-Test (!($calls -match '^PATCH')) '검증 전 공개 차단'
+    Assert-Test (!($calls -match '^PATCH|graphql|contents/')) '검증 전 공개와 README 변경 차단'
     $asset.digest = "sha256:$($zip.Hash.ToLowerInvariant())"
     $calls.Clear()
     Publish-MoaZip $plan $zip 6>$null
-    Assert-Test ($calls[-2] -eq 'GET releases/latest' -and $calls[-1] -eq '다운로드' -and $calls.Contains('PATCH releases/2')) '공개 및 다운로드'
+    Assert-Test (($calls[-6..-1] -join ',') -ceq 'PATCH releases/2,GET releases/latest,다운로드,GET git/ref/heads/main,GET contents/README.md?ref=main,POST graphql') '공개 및 다운로드 확인 후 README 갱신'
+    Assert-Test ([Convert]::ToBase64String((Get-Content ./README.md -AsByteStream -Raw), 'InsertLineBreaks') -ceq $readme.content) '로컬 원본 유지'
+    $calls.Clear()
+    $updated | Set-Content ./README.md -NoNewline -Encoding utf8NoBOM
+    Update-ReleaseReadme $plan 6>$null
+    Assert-Test (!$calls.Count) '같은 내용은 커밋 생략'
+    $original | Set-Content ./README.md -NoNewline -Encoding utf8NoBOM
+    $readme.sha = 'd' * 40
+    Assert-Rejected { Update-ReleaseReadme $plan } 'blob SHA'
+    $readme.sha = $blobSha
+    $readme.content = $expectedReadme
+    Assert-Rejected { Update-ReleaseReadme $plan } '내용'
+    Assert-Test (!($calls -match '^POST')) 'README 불일치 시 커밋 차단'
+    $readme.content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original))
+    $calls.Clear()
+    $release.draft = $true
+    $lateChange = $true
+    Assert-Rejected { Publish-MoaZip $plan $zip 6>$null } '검증 완료.*main이 변경'
+    Assert-Test (!($calls -match 'graphql')) '공개 후 main 변경 시 커밋 차단'
+    $lateChange = $false
+    $calls.Clear()
+    $release.draft = $true
+    $conflict = $true
+    Assert-Rejected { Publish-MoaZip $plan $zip 6>$null } '검증 완료.*동시 변경.*재배포하지'
+    Assert-Test (@($calls -match '다운로드').Count -eq 1 -and @($calls -match 'graphql').Count -eq 1) '충돌 시 재시도 차단'
+    $calls.Clear()
+    $release.draft = $true
     $badDownload = $true
-    Assert-Rejected { Test-PublicDownload $zip } '다운로드 SHA-256'
-    Write-Host '배포 조건·태그 보호·초안·최신 릴리스·다운로드 모의 검사 통과'
+    Assert-Rejected { Publish-MoaZip $plan $zip } '다운로드 SHA-256'
+    Assert-Test (@($calls -match '다운로드').Count -eq 5 -and !($calls -match 'graphql|contents/')) '다운로드 실패 시 README 유지'
+    Write-Host '배포 조건·태그 보호·초안·최신 릴리스·다운로드·README 갱신 모의 검사 통과'
 } finally {
     foreach ($name in $names) {
         if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
