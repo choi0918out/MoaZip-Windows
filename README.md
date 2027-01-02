@@ -1,10 +1,14 @@
 # 모아집 2.15.4
 
+### [⬇ 모아집 다운로드 (Windows x64 · ZIP)](https://github.com/choi0918out/MoaZip-Windows/releases/download/v2.15.4/MoaZip-2.15.4-win-x64.zip)
+
+ZIP을 한 폴더에 모두 풀고 **MoaZip.exe**를 실행하세요. 별도 설치는 필요 없습니다.
+
+Windows 10·11 x64와 .NET Framework 4.8 이상이 필요합니다. [버전별 다운로드 및 변경 내역](https://github.com/choi0918out/MoaZip-Windows/releases)
+
 압축 파일을 더블클릭하면 화면을 준비하는 동안 파일 목록을 읽습니다. 목록이 준비되면 바로 표시하고, 읽기가 계속되는 경우 진행 화면에서 취소할 수 있습니다.
 
 일반 ZIP, Zstandard, LZ4를 만들고 풀 때는 Rust 작업 프로그램을 사용합니다. ZIP과 7Z를 편집할 때는 함께 제공하는 7-Zip을 사용합니다. 파일을 열면 오른쪽 아래에서 사용 중인 엔진을 확인할 수 있습니다. 별도로 엔진을 고를 필요가 없습니다.
-
-Windows 10·11 x64용 압축 프로그램입니다. .NET Framework 4.8 이상이 필요합니다.
 
 ## 업데이트
 
